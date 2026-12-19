@@ -407,6 +407,36 @@ export function SettingsPanel({
                                     settings={settings}
                                     update={update}
                                 />
+                                <label className="m-toggle">
+                                    <input
+                                        type="checkbox"
+                                        checked={settings.comfyMossWorkflow}
+                                        onChange={(event) =>
+                                            update({ comfyMossWorkflow: event.target.checked })
+                                        }
+                                    />
+                                    <span>
+                                        <strong>ComfyUI MOSS workflow (experimental)</strong>
+                                        <small>
+                                            Chat images run the MOSS-Image-Base DMD 8-step workflow
+                                            on your ComfyUI with its own models and settings. The
+                                            whole reply, image prompt included, is its prompt.
+                                            Presets and the active provider are not used.
+                                        </small>
+                                    </span>
+                                </label>
+                                {settings.comfyMossWorkflow &&
+                                    settings.imageProvider !== 'comfy' && (
+                                        <label className="m-field">
+                                            <span>ComfyUI URL</span>
+                                            <input
+                                                value={settings.comfyUrl}
+                                                onChange={(event) =>
+                                                    update({ comfyUrl: event.target.value })
+                                                }
+                                            />
+                                        </label>
+                                    )}
                             </SettingsSection>
                         </>
                     )}

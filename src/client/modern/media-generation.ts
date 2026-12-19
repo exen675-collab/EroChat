@@ -1,9 +1,11 @@
 import {
     createGeneratorJob,
+    generateComfyMoss,
     generateImages,
     saveGeneratedJobAssets,
     updateGeneratorJob
 } from './api.js';
+import { buildComfyMossPrompt, COMFY_MOSS_MODEL } from './comfy-moss.js';
 import { modelForProvider, presetRequest } from './media-presets.js';
 import type {
     GeneratorAsset,
@@ -35,21 +37,87 @@ export async function runMediaGeneration(
 ): Promise<RunMediaGenerationResult> {
     const request = presetRequest(input.preset, input.batchCount || 1);
     const providerModel = modelForProvider(input.settings, input.preset);
+    return runJob(
+        input,
+        {
+            mode: input.preset.mediaType === 'video' ? 'video_generate' : 'image_generate',
+            mediaType: input.preset.mediaType,
+            provider: input.preset.provider,
+            negativePrompt: input.negativePrompt,
+            providerModel,
+            presetId: input.preset.id,
+            executionBackend: input.preset.executionBackend,
+            requestJson: request
+        },
+        () => {
+            const settings = {
+                ...input.settings,
+                imageProvider: input.preset.provider
+            } as ModernSettings;
+            return generateImages(settings, {
+                prompt: input.prompt,
+                negativePrompt: input.negativePrompt,
+                model: providerModel,
+                ...request
+            });
+        },
+        () => {
+            if (input.preset.executionBackend === 'runpod') {
+                throw new Error('RunPod execution is not configured yet.');
+            }
+            if (input.preset.mediaType === 'video') {
+                throw new Error('Video generation is not configured for this provider yet.');
+            }
+        }
+    );
+}
+
+export type RunComfyMossGenerationInput = Omit<
+    RunMediaGenerationInput,
+    'preset' | 'negativePrompt' | 'batchCount'
+>;
+
+/** Experimental: one image from the bundled MOSS ComfyUI workflow, ignoring presets. */
+export async function runComfyMossGeneration(
+    input: RunComfyMossGenerationInput
+): Promise<RunMediaGenerationResult> {
+    const { width, height } = buildComfyMossPrompt(input.prompt);
+    const request = { batchCount: 1, width, height, workflow: 'moss-image-base-dmd-8step' };
+    return runJob(
+        input,
+        {
+            mode: 'image_generate',
+            mediaType: 'image',
+            provider: 'comfy',
+            providerModel: COMFY_MOSS_MODEL,
+            executionBackend: 'local',
+            requestJson: request
+        },
+        () => generateComfyMoss(input.settings, input.prompt)
+    );
+}
+
+async function runJob(
+    input: Pick<
+        RunMediaGenerationInput,
+        'prompt' | 'source' | 'characterId' | 'messageId' | 'onJobChange'
+    >,
+    jobFields: Record<string, unknown> & {
+        mediaType: 'image' | 'video';
+        requestJson: Record<string, unknown>;
+    },
+    generate: () => Promise<Array<{ url: string; seed?: number }>>,
+    // Rejects a request this provider cannot run before it is marked as generating.
+    check?: () => void
+): Promise<RunMediaGenerationResult> {
     const [createdJob] = await createGeneratorJob({
         batchId: crypto.randomUUID(),
-        mode: input.preset.mediaType === 'video' ? 'video_generate' : 'image_generate',
-        mediaType: input.preset.mediaType,
         source: input.source,
-        provider: input.preset.provider,
         prompt: input.prompt,
-        negativePrompt: input.negativePrompt,
-        providerModel,
-        presetId: input.preset.id,
-        executionBackend: input.preset.executionBackend,
         characterId: input.characterId,
         messageId: input.messageId,
         sourceAssetIds: [],
-        requestJson: request
+        ...jobFields
     });
 
     if (!createdJob) throw new Error('The media job could not be created.');
@@ -65,26 +133,12 @@ export async function runMediaGeneration(
     try {
         await transition('starting');
         await transition('loading');
-        if (input.preset.executionBackend === 'runpod') {
-            throw new Error('RunPod execution is not configured yet.');
-        }
-        if (input.preset.mediaType === 'video') {
-            throw new Error('Video generation is not configured for this provider yet.');
-        }
+        check?.();
 
         await transition('generating');
-        const settings = {
-            ...input.settings,
-            imageProvider: input.preset.provider
-        } as ModernSettings;
-        const results = await generateImages(settings, {
-            prompt: input.prompt,
-            negativePrompt: input.negativePrompt,
-            model: providerModel,
-            ...request
-        });
-        const completed = await saveGeneratedJobAssets(job, results, request, {
-            mediaType: input.preset.mediaType,
+        const results = await generate();
+        const completed = await saveGeneratedJobAssets(job, results, jobFields.requestJson, {
+            mediaType: jobFields.mediaType,
             source: input.source
         });
         job = completed.job || { ...job, status: 'completed' };

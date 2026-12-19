@@ -1462,11 +1462,19 @@ describe('ModernApp', () => {
         );
     });
     describe('chat conversation', () => {
-        function seedChat(messages: any[], extra: Record<string, unknown> = {}) {
+        function seedChat(
+            messages: any[],
+            extra: Record<string, unknown> = {},
+            settings: Record<string, unknown> = {}
+        ) {
             localStorage.setItem(
                 'erochat_data_user_42',
                 JSON.stringify({
-                    settings: { openrouterKey: 'sk-test', openrouterModel: 'test/model' },
+                    settings: {
+                        openrouterKey: 'sk-test',
+                        openrouterModel: 'test/model',
+                        ...settings
+                    },
                     characters: [
                         {
                             id: 'nova',
@@ -1975,6 +1983,44 @@ describe('ModernApp', () => {
                 expect(screen.getByRole('button', { name: 'Continue' })).toBeInTheDocument()
             );
         });
+
+        it.each([false, true])(
+            'uses the right continuation image prompt with MOSS set to %s',
+            async (comfyMossWorkflow) => {
+                const original = 'The door creaks.\n<image_prompt>Closed door</image_prompt>';
+                const addition = 'It opens.\n<image_prompt>Open door</image_prompt>';
+                seedChat(
+                    [
+                        { id: 'u1', role: 'user', content: 'Open the door.' },
+                        { id: 'a1', role: 'assistant', content: original }
+                    ],
+                    {},
+                    { enableImageGeneration: true, comfyMossWorkflow }
+                );
+                const fallback = globalThis.fetch;
+                const prompts: string[] = [];
+                vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
+                    const url = String(input);
+                    if (url.includes('openrouter.ai')) {
+                        return new Response(
+                            JSON.stringify({ choices: [{ message: { content: addition } }] })
+                        );
+                    }
+                    if (url === '/api/generator/jobs' && init?.method === 'POST') {
+                        prompts.push(JSON.parse(String(init.body)).jobs[0].prompt);
+                    }
+                    return fallback(input, init);
+                });
+
+                await renderApp(<ModernApp user={user} />);
+                await userEvent.click(screen.getByRole('button', { name: 'Continue' }));
+                await waitFor(() =>
+                    expect(prompts).toEqual([
+                        comfyMossWorkflow ? `${original} ${addition}` : 'Open door'
+                    ])
+                );
+            }
+        );
 
         it('keeps earlier replies as versions the user can page back to', async () => {
             seedChat([

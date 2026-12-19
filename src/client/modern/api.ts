@@ -1,5 +1,6 @@
 import { buildChatRequestPreview, formatChatRequestPreview } from '../chat-request.js';
 import { normalizeBaseUrl, normalizeImageScheduler, normalizeSwarmSampler } from '../utils.js';
+import { buildComfyMossPrompt } from './comfy-moss.js';
 import type {
     GeneratedCharacterDraft,
     GeneratorAsset,
@@ -486,9 +487,9 @@ function comfyWorkflow(settings: ModernSettings, options: GenerateOptions, seed:
     };
 }
 
-async function waitForComfy(baseUrl: string, promptId: string): Promise<any> {
+async function waitForComfy(baseUrl: string, promptId: string, timeoutMs = 180000): Promise<any> {
     const started = Date.now();
-    while (Date.now() - started < 180000) {
+    while (Date.now() - started < timeoutMs) {
         await new Promise((resolve) => window.setTimeout(resolve, 1000));
         const payload = await jsonRequest(`${baseUrl}/history/${encodeURIComponent(promptId)}`);
         const entry = payload[promptId];
@@ -496,7 +497,16 @@ async function waitForComfy(baseUrl: string, promptId: string): Promise<any> {
         for (const output of Object.values(entry.outputs || {}) as any[]) {
             if (output?.images?.[0]) return output.images[0];
         }
-        if (entry.status?.status_str === 'error') throw new Error('ComfyUI generation failed.');
+        if (entry.status?.status_str === 'error') {
+            const failure = (entry.status.messages || []).find(
+                (message: any) => message?.[0] === 'execution_error'
+            )?.[1];
+            throw new Error(
+                failure?.exception_message
+                    ? `ComfyUI generation failed: ${String(failure.exception_message).trim()}`
+                    : 'ComfyUI generation failed.'
+            );
+        }
     }
     throw new Error('Timed out waiting for ComfyUI.');
 }
@@ -524,6 +534,27 @@ async function generateComfy(settings: ModernSettings, options: GenerateOptions)
         results.push({ url: `${baseUrl}/view?${params}`, seed });
     }
     return results;
+}
+
+// The first MOSS run loads a 9B text encoder as well as the model, which can take minutes.
+const COMFY_MOSS_TIMEOUT_MS = 10 * 60 * 1000;
+
+/** Runs the experimental MOSS workflow unchanged except for its prompt text and a fresh seed. */
+export async function generateComfyMoss(settings: ModernSettings, text: string) {
+    const baseUrl = normalizeBaseUrl(settings.comfyUrl);
+    if (!baseUrl) throw new Error('Enter the ComfyUI URL first.');
+    const { prompt, seed } = buildComfyMossPrompt(text);
+    const queued = await jsonRequest(`${baseUrl}/prompt`, {
+        method: 'POST',
+        body: JSON.stringify({ client_id: crypto.randomUUID(), prompt })
+    });
+    const image = await waitForComfy(baseUrl, queued.prompt_id, COMFY_MOSS_TIMEOUT_MS);
+    const params = new URLSearchParams({
+        filename: image.filename || '',
+        subfolder: image.subfolder || '',
+        type: image.type || 'output'
+    });
+    return [{ url: `${baseUrl}/view?${params}`, seed }];
 }
 
 async function generateNanoGpt(settings: ModernSettings, options: GenerateOptions) {

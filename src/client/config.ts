@@ -29,6 +29,8 @@ export const defaultSettings = {
     swarmModel: '',
     comfyUrl: 'http://localhost:8188',
     comfyModel: '',
+    // Experimental: reply images from the bundled MOSS ComfyUI workflow instead of presets.
+    comfyMossWorkflow: false,
     nanogptUrl: 'https://nano-gpt.com',
     nanogptKey: '',
     nanogptModel: '',

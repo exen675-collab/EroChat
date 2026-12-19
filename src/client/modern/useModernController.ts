@@ -10,13 +10,14 @@ import {
     sendModernChat,
     sendUtilityRequest
 } from './api.js';
-import { runMediaGeneration } from './media-generation.js';
+import { runComfyMossGeneration, runMediaGeneration } from './media-generation.js';
 import { recordPromptUsage } from './stats.js';
 import { buildSuggestionMessages, parseSuggestions } from './suggestions.js';
 import { greetingMessage, selectReplyVersion, succeedingVersion } from './reply-versions.js';
 import { chatMediaPreset } from './media-presets.js';
 import { useDatabaseState } from './useDatabaseState.js';
 import type {
+    GeneratorJob,
     MemorySnapshot,
     ModernCharacter,
     ModernMessage,
@@ -369,14 +370,13 @@ export function useModernController(initialUser: BootstrapUser) {
                 mediaError: null
             });
             try {
-                const result = await runMediaGeneration({
+                const input = {
                     settings: data.settings,
-                    preset,
                     prompt,
                     source,
                     characterId: character.id,
                     messageId,
-                    onJobChange: (job) => {
+                    onJobChange: (job: GeneratorJob) => {
                         upsertGeneratorJob(job);
                         updateMessageMedia(character.id, messageId, {
                             mediaJobId: job.id,
@@ -384,7 +384,10 @@ export function useModernController(initialUser: BootstrapUser) {
                             mediaError: job.errorMessage || null
                         });
                     }
-                });
+                };
+                const result = data.settings.comfyMossWorkflow
+                    ? await runComfyMossGeneration(input)
+                    : await runMediaGeneration({ ...input, preset });
                 const asset = result.assets[0];
                 if (!asset) throw new Error('The media job completed without an asset.');
                 updateMessageMedia(character.id, messageId, {
@@ -473,7 +476,12 @@ export function useModernController(initialUser: BootstrapUser) {
                 recordUsage('assistant', { model: textModelLabel(data.settings) });
                 const imagePrompt = extractImagePrompt(raw);
                 if (data.settings.enableImageGeneration && imagePrompt) {
-                    void generateMessageMedia(character, assistant.id, imagePrompt, 'chat');
+                    void generateMessageMedia(
+                        character,
+                        assistant.id,
+                        data.settings.comfyMossWorkflow ? raw.trim() : imagePrompt,
+                        'chat'
+                    );
                 }
                 return true;
             } catch (error) {
@@ -569,7 +577,8 @@ export function useModernController(initialUser: BootstrapUser) {
                 },
                 abort.signal
             );
-            updateMessageMedia(character.id, last.id, { content: extended(raw) });
+            const content = extended(raw);
+            updateMessageMedia(character.id, last.id, { content });
             recordUsage('assistant', { model: textModelLabel(data.settings) });
             const imagePrompt = extractImagePrompt(raw);
             if (
@@ -578,7 +587,12 @@ export function useModernController(initialUser: BootstrapUser) {
                 !last.imageUrl &&
                 !last.videoUrl
             ) {
-                void generateMessageMedia(character, last.id, imagePrompt, 'chat');
+                void generateMessageMedia(
+                    character,
+                    last.id,
+                    data.settings.comfyMossWorkflow ? content.trim() : imagePrompt,
+                    'chat'
+                );
             }
             return true;
         } catch (error) {
@@ -717,8 +731,9 @@ export function useModernController(initialUser: BootstrapUser) {
             if (busy) return;
             const message = messages.find((item) => item.id === messageId);
             if (!message) return;
-            const prompt =
-                extractImagePrompt(message.content) || getAssistantVisibleText(message.content);
+            const prompt = data.settings.comfyMossWorkflow
+                ? message.content.trim()
+                : extractImagePrompt(message.content) || getAssistantVisibleText(message.content);
             setBusy(`image:${messageId}`);
             try {
                 if (currentCharacter) {
@@ -728,7 +743,7 @@ export function useModernController(initialUser: BootstrapUser) {
                 setBusy(null);
             }
         },
-        [busy, currentCharacter, generateMessageMedia, messages]
+        [busy, currentCharacter, data.settings, generateMessageMedia, messages]
     );
 
     const upgradeDraft = useCallback(

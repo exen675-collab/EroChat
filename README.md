@@ -252,6 +252,22 @@ EroChat/
 - Use responsibly and follow provider/local rules
 - MIT licensed
 
+### Experimental ComfyUI MOSS workflow
+
+Any signed-in user can turn on **Settings → Providers → ComfyUI MOSS workflow (experimental)**. Chat
+reply images then run the bundled `src/client/modern/workflows/moss-image-base-dmd-8step.json`
+workflow on ComfyUI at the configured ComfyUI URL (default `http://localhost:8188`). As with the
+regular ComfyUI provider, the browser calls ComfyUI directly, so start it with CORS enabled for the
+EroChat origin.
+
+The workflow runs as saved: its models (`pornmasterMoss_v1.safetensors`,
+`moss_image_base_8step_dmd_lora.safetensors`, `qwen3.5_9b_int8_convrot.safetensors`,
+`flux2-vae_small.safetensors`), 1024×1024 size, 8 steps, CFG 1 and sampler. EroChat's presets, the
+active image provider, size, step, and LoRA settings are ignored. Only the prompt is replaced, with
+the whole assistant reply including its image prompt block, and each run gets a random seed as the
+workflow specifies. Images are still created only for replies that contain an image prompt, and
+**Regenerate image** also sends the whole reply. The Create view is unchanged.
+
 ### Experimental Grok subscription provider
 
 Any **signed-in EroChat user** can select **Settings → Providers → Text provider → Grok subscription (experimental)**. Chat and text helpers then call the official Grok Build CLI on the machine running the EroChat server. No OpenRouter key is needed for these requests. Image generation and voice retain their existing providers.

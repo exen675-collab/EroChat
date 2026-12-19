@@ -132,6 +132,7 @@ export interface ModernSettings {
     swarmModel: string;
     comfyUrl: string;
     comfyModel: string;
+    comfyMossWorkflow: boolean;
     nanogptUrl: string;
     nanogptKey: string;
     nanogptModel: string;
