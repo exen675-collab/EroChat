@@ -10,7 +10,7 @@ import {
 import { useRef, useState } from 'react';
 import { fetchProviderModels, sendUtilityRequest } from '../api.js';
 import { Button, IconButton } from '../components/ui.js';
-import { runMediaGeneration } from '../media-generation.js';
+import { runComfyMossGeneration, runMediaGeneration } from '../media-generation.js';
 import {
     ASPECT_RATIOS,
     dimensionsForAspectRatio,
@@ -19,7 +19,7 @@ import {
     matchingAspectRatio,
     parseLoras
 } from '../media-presets.js';
-import type { MediaGenerationPreset } from '../types.js';
+import type { GeneratorJob, MediaGenerationPreset } from '../types.js';
 import type { ModernController } from '../useModernController.js';
 
 const PROMPT_CHIPS = [
@@ -39,6 +39,7 @@ const PROMPT_HELPERS = [
 
 export function GeneratorView({ controller }: { controller: ModernController }) {
     const prefs = controller.data.generatorPrefs;
+    const moss = Boolean(prefs.manualMoss);
     const [presetName, setPresetName] = useState('');
     // Text being typed into the LoRA field; reformatting it on every keystroke would eat commas.
     const [loraText, setLoraText] = useState<string | null>(null);
@@ -108,19 +109,22 @@ export function GeneratorView({ controller }: { controller: ModernController }) 
         if (!prompt.trim()) return;
         setBusy(true);
         try {
-            const result = await runMediaGeneration({
+            const input = {
                 settings: controller.data.settings,
                 preset: selectedPreset,
                 prompt,
                 negativePrompt: negative,
-                source: 'manual',
+                source: 'manual' as const,
                 batchCount: batch,
-                onJobChange: (job) =>
+                onJobChange: (job: GeneratorJob) =>
                     controller.setGeneratorJobs((current) => [
                         job,
                         ...current.filter((item) => item.id !== job.id)
                     ])
-            });
+            };
+            const result = moss
+                ? await runComfyMossGeneration(input)
+                : await runMediaGeneration(input);
             controller.setGeneratorAssets((current) => [
                 ...result.assets,
                 ...current.filter(
@@ -149,7 +153,7 @@ export function GeneratorView({ controller }: { controller: ModernController }) 
                     <div>
                         <span className="m-eyebrow">Media generator</span>
                         <h2>Shape the scene.</h2>
-                        <p>Create outside chat with the same providers and settings.</p>
+                        <p>Create outside chat with ComfyUI presets.</p>
                     </div>
                     <Button
                         variant="primary"
@@ -166,24 +170,22 @@ export function GeneratorView({ controller }: { controller: ModernController }) 
                 </div>
                 <div className="m-generator__controls">
                     <label className="m-field">
-                        <span>Provider</span>
+                        <span>ComfyUI workflow</span>
                         <select
-                            value={selectedPreset.provider}
-                            onChange={(event) => {
-                                const value = event.target.value as any;
-                                patchPreset({ provider: value, providerModel: '' });
-                            }}
+                            value={moss ? 'moss' : 'preset'}
+                            onChange={(event) =>
+                                patchPrefs({ manualMoss: event.target.value === 'moss' })
+                            }
                         >
-                            <option value="swarm">SwarmUI</option>
-                            <option value="comfy">ComfyUI</option>
-                            <option value="nanogpt">NanoGPT</option>
-                            <option value="openrouter">OpenRouter</option>
+                            <option value="preset">Preset</option>
+                            <option value="moss">MOSS (experimental)</option>
                         </select>
                     </label>
                     <label className="m-field">
                         <span>Batch size</span>
                         <select
-                            value={batch}
+                            disabled={moss}
+                            value={moss ? 1 : batch}
                             onChange={(event) => setBatch(Number(event.target.value))}
                         >
                             {[1, 2, 3, 4].map((count) => (
@@ -196,7 +198,15 @@ export function GeneratorView({ controller }: { controller: ModernController }) 
                     <label className="m-field">
                         <span>Aspect ratio</span>
                         <select
-                            value={matchingAspectRatio(selectedPreset.width, selectedPreset.height)}
+                            disabled={moss}
+                            value={
+                                moss
+                                    ? '1:1'
+                                    : matchingAspectRatio(
+                                          selectedPreset.width,
+                                          selectedPreset.height
+                                      )
+                            }
                             onChange={(event) => {
                                 if (event.target.value === 'auto') return;
                                 patchPreset(
@@ -234,15 +244,17 @@ export function GeneratorView({ controller }: { controller: ModernController }) 
                         </button>
                     ))}
                 </div>
-                <label className="m-field">
-                    <span>Negative prompt</span>
-                    <textarea
-                        rows={3}
-                        value={negative}
-                        onChange={(event) => setNegative(event.target.value)}
-                        placeholder="Artifacts, unwanted details…"
-                    />
-                </label>
+                {!moss && (
+                    <label className="m-field">
+                        <span>Negative prompt</span>
+                        <textarea
+                            rows={3}
+                            value={negative}
+                            onChange={(event) => setNegative(event.target.value)}
+                            placeholder="Artifacts, unwanted details…"
+                        />
+                    </label>
+                )}
                 <div className="m-generator__helper">
                     <span>Prompt helper</span>
                     {PROMPT_HELPERS.map(([label, action]) => (
@@ -256,186 +268,199 @@ export function GeneratorView({ controller }: { controller: ModernController }) 
                         </Button>
                     ))}
                 </div>
-                <details className="m-advanced" open>
-                    <summary>
-                        Advanced generation controls <ChevronDown size={17} />
-                    </summary>
-                    <div className="m-form-grid four">
-                        <label className="m-field">
-                            <span>Width</span>
-                            <input
-                                type="number"
-                                value={selectedPreset.width}
-                                onChange={(event) =>
-                                    patchPreset({ width: Number(event.target.value) })
-                                }
-                            />
-                        </label>
-                        <label className="m-field">
-                            <span>Height</span>
-                            <input
-                                type="number"
-                                value={selectedPreset.height}
-                                onChange={(event) =>
-                                    patchPreset({ height: Number(event.target.value) })
-                                }
-                            />
-                        </label>
-                        <label className="m-field">
-                            <span>Steps</span>
-                            <input
-                                type="number"
-                                value={selectedPreset.steps}
-                                onChange={(event) =>
-                                    patchPreset({ steps: Number(event.target.value) })
-                                }
-                            />
-                        </label>
-                        <label className="m-field">
-                            <span>CFG</span>
-                            <input
-                                type="number"
-                                step="0.5"
-                                value={selectedPreset.cfgScale}
-                                onChange={(event) =>
-                                    patchPreset({ cfgScale: Number(event.target.value) })
-                                }
-                            />
-                        </label>
-                        <label className="m-field">
-                            <span>Sampler</span>
+                {moss ? (
+                    <p className="m-muted">MOSS · 1024 × 1024 · 8 steps · random seed</p>
+                ) : (
+                    <>
+                        {' '}
+                        <details className="m-advanced" open>
+                            <summary>
+                                Advanced generation controls <ChevronDown size={17} />
+                            </summary>
+                            <div className="m-form-grid four">
+                                <label className="m-field">
+                                    <span>Width</span>
+                                    <input
+                                        type="number"
+                                        value={selectedPreset.width}
+                                        onChange={(event) =>
+                                            patchPreset({ width: Number(event.target.value) })
+                                        }
+                                    />
+                                </label>
+                                <label className="m-field">
+                                    <span>Height</span>
+                                    <input
+                                        type="number"
+                                        value={selectedPreset.height}
+                                        onChange={(event) =>
+                                            patchPreset({ height: Number(event.target.value) })
+                                        }
+                                    />
+                                </label>
+                                <label className="m-field">
+                                    <span>Steps</span>
+                                    <input
+                                        type="number"
+                                        value={selectedPreset.steps}
+                                        onChange={(event) =>
+                                            patchPreset({ steps: Number(event.target.value) })
+                                        }
+                                    />
+                                </label>
+                                <label className="m-field">
+                                    <span>CFG</span>
+                                    <input
+                                        type="number"
+                                        step="0.5"
+                                        value={selectedPreset.cfgScale}
+                                        onChange={(event) =>
+                                            patchPreset({ cfgScale: Number(event.target.value) })
+                                        }
+                                    />
+                                </label>
+                                <label className="m-field">
+                                    <span>Sampler</span>
+                                    <select
+                                        value={selectedPreset.sampler}
+                                        onChange={(event) =>
+                                            patchPreset({ sampler: event.target.value })
+                                        }
+                                    >
+                                        <option value="euler_ancestral">Euler ancestral</option>
+                                        <option value="euler">Euler</option>
+                                        <option value="dpmpp_2m">DPM++ 2M</option>
+                                        <option value="dpmpp_2m_sde">DPM++ 2M SDE</option>
+                                    </select>
+                                </label>
+                                <label className="m-field">
+                                    <span>Scheduler</span>
+                                    <select
+                                        value={selectedPreset.scheduler}
+                                        onChange={(event) =>
+                                            patchPreset({ scheduler: event.target.value })
+                                        }
+                                    >
+                                        <option value="karras">Karras</option>
+                                        <option value="normal">Normal</option>
+                                        <option value="sgm_uniform">SGM Uniform</option>
+                                    </select>
+                                </label>
+                                <label className="m-field">
+                                    <span>Seed mode</span>
+                                    <select
+                                        value={selectedPreset.seedMode}
+                                        onChange={(event) =>
+                                            patchPreset({ seedMode: event.target.value as any })
+                                        }
+                                    >
+                                        <option value="random">Random</option>
+                                        <option value="fixed">Fixed</option>
+                                        <option value="increment">Increment</option>
+                                    </select>
+                                </label>
+                                <label className="m-field">
+                                    <span>Base seed</span>
+                                    <input
+                                        type="number"
+                                        value={selectedPreset.baseSeed}
+                                        onChange={(event) =>
+                                            patchPreset({ baseSeed: Number(event.target.value) })
+                                        }
+                                    />
+                                </label>
+                                <label className="m-field">
+                                    <span>Provider model</span>
+                                    <input
+                                        list="generator-provider-models"
+                                        value={selectedPreset.providerModel}
+                                        onChange={(event) =>
+                                            patchPreset({ providerModel: event.target.value })
+                                        }
+                                        placeholder="Choose or enter a model"
+                                    />
+                                </label>
+                                <datalist id="generator-provider-models">
+                                    {(models[selectedPreset.provider] || []).map((model) => (
+                                        <option key={model} value={model} />
+                                    ))}
+                                </datalist>
+                                <Button onClick={() => void loadModels()} disabled={loadingModels}>
+                                    {loadingModels ? (
+                                        <LoaderCircle className="spin" size={16} />
+                                    ) : (
+                                        <RefreshCw size={16} />
+                                    )}{' '}
+                                    Load models
+                                </Button>
+                                <label className="m-field">
+                                    <span>LoRAs</span>
+                                    <input
+                                        value={loraText ?? formatLoras(selectedPreset.loras)}
+                                        onChange={(event) => {
+                                            setLoraText(event.target.value);
+                                            patchPreset({ loras: parseLoras(event.target.value) });
+                                        }}
+                                        onBlur={() => setLoraText(null)}
+                                        placeholder="portrait-style:0.8, detail:1"
+                                    />
+                                    <small>Applied by ComfyUI.</small>
+                                </label>
+                            </div>
+                        </details>
+                        <section className="m-preset-row">
                             <select
-                                value={selectedPreset.sampler}
-                                onChange={(event) => patchPreset({ sampler: event.target.value })}
+                                aria-label="Generation preset"
+                                value={selectedPreset.id}
+                                onChange={(event) =>
+                                    patchPrefs({ selectedPresetId: event.target.value })
+                                }
                             >
-                                <option value="euler_ancestral">Euler ancestral</option>
-                                <option value="euler">Euler</option>
-                                <option value="dpmpp_2m">DPM++ 2M</option>
-                                <option value="dpmpp_2m_sde">DPM++ 2M SDE</option>
+                                {mediaPresets.map((preset) => (
+                                    <option key={preset.id} value={preset.id}>
+                                        {preset.name}
+                                    </option>
+                                ))}
                             </select>
-                        </label>
-                        <label className="m-field">
-                            <span>Scheduler</span>
                             <select
-                                value={selectedPreset.scheduler}
-                                onChange={(event) => patchPreset({ scheduler: event.target.value })}
-                            >
-                                <option value="karras">Karras</option>
-                                <option value="normal">Normal</option>
-                                <option value="sgm_uniform">SGM Uniform</option>
-                            </select>
-                        </label>
-                        <label className="m-field">
-                            <span>Seed mode</span>
-                            <select
-                                value={selectedPreset.seedMode}
+                                aria-label="Default chat generation preset"
+                                value={prefs.defaultChatPresetId}
                                 onChange={(event) =>
-                                    patchPreset({ seedMode: event.target.value as any })
+                                    patchPrefs({ defaultChatPresetId: event.target.value })
                                 }
                             >
-                                <option value="random">Random</option>
-                                <option value="fixed">Fixed</option>
-                                <option value="increment">Increment</option>
+                                {mediaPresets.map((preset) => (
+                                    <option key={preset.id} value={preset.id}>
+                                        Chat: {preset.name}
+                                    </option>
+                                ))}
                             </select>
-                        </label>
-                        <label className="m-field">
-                            <span>Base seed</span>
                             <input
-                                type="number"
-                                value={selectedPreset.baseSeed}
-                                onChange={(event) =>
-                                    patchPreset({ baseSeed: Number(event.target.value) })
-                                }
+                                placeholder="Preset name"
+                                value={presetName}
+                                onChange={(event) => setPresetName(event.target.value)}
                             />
-                        </label>
-                        <label className="m-field">
-                            <span>Provider model</span>
-                            <input
-                                list="generator-provider-models"
-                                value={selectedPreset.providerModel}
-                                onChange={(event) =>
-                                    patchPreset({ providerModel: event.target.value })
-                                }
-                                placeholder="Choose or enter a model"
-                            />
-                        </label>
-                        <datalist id="generator-provider-models">
-                            {(models[selectedPreset.provider] || []).map((model) => (
-                                <option key={model} value={model} />
-                            ))}
-                        </datalist>
-                        <Button onClick={() => void loadModels()} disabled={loadingModels}>
-                            {loadingModels ? (
-                                <LoaderCircle className="spin" size={16} />
-                            ) : (
-                                <RefreshCw size={16} />
-                            )}{' '}
-                            Load models
-                        </Button>
-                        <label className="m-field">
-                            <span>LoRAs</span>
-                            <input
-                                value={loraText ?? formatLoras(selectedPreset.loras)}
-                                onChange={(event) => {
-                                    setLoraText(event.target.value);
-                                    patchPreset({ loras: parseLoras(event.target.value) });
+                            <Button
+                                onClick={() => {
+                                    if (!presetName.trim()) return;
+                                    const newPreset = {
+                                        ...selectedPreset,
+                                        id: crypto.randomUUID(),
+                                        name: presetName.trim()
+                                    };
+                                    patchPrefs({
+                                        presets: [...mediaPresets, newPreset],
+                                        selectedPresetId: newPreset.id
+                                    });
+                                    setPresetName('');
+                                    controller.notify('Preset saved.', 'success');
                                 }}
-                                onBlur={() => setLoraText(null)}
-                                placeholder="portrait-style:0.8, detail:1"
-                            />
-                            <small>Applied by SwarmUI and ComfyUI.</small>
-                        </label>
-                    </div>
-                </details>
-                <section className="m-preset-row">
-                    <select
-                        aria-label="Generation preset"
-                        value={selectedPreset.id}
-                        onChange={(event) => patchPrefs({ selectedPresetId: event.target.value })}
-                    >
-                        {mediaPresets.map((preset) => (
-                            <option key={preset.id} value={preset.id}>
-                                {preset.name}
-                            </option>
-                        ))}
-                    </select>
-                    <select
-                        aria-label="Default chat generation preset"
-                        value={prefs.defaultChatPresetId}
-                        onChange={(event) =>
-                            patchPrefs({ defaultChatPresetId: event.target.value })
-                        }
-                    >
-                        {mediaPresets.map((preset) => (
-                            <option key={preset.id} value={preset.id}>
-                                Chat: {preset.name}
-                            </option>
-                        ))}
-                    </select>
-                    <input
-                        placeholder="Preset name"
-                        value={presetName}
-                        onChange={(event) => setPresetName(event.target.value)}
-                    />
-                    <Button
-                        onClick={() => {
-                            if (!presetName.trim()) return;
-                            const newPreset = {
-                                ...selectedPreset,
-                                id: crypto.randomUUID(),
-                                name: presetName.trim()
-                            };
-                            patchPrefs({
-                                presets: [...mediaPresets, newPreset],
-                                selectedPresetId: newPreset.id
-                            });
-                            setPresetName('');
-                            controller.notify('Preset saved.', 'success');
-                        }}
-                    >
-                        <Save size={16} /> Save preset
-                    </Button>
-                </section>
+                            >
+                                <Save size={16} /> Save preset
+                            </Button>
+                        </section>
+                    </>
+                )}
             </section>
             <aside className="m-generator__history">
                 <header>

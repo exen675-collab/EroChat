@@ -10,8 +10,8 @@ import type {
 function preset(patch: Partial<MediaGenerationPreset> = {}): MediaGenerationPreset {
     return {
         ...(defaultGeneratorPrefs.presets[0] as MediaGenerationPreset),
-        provider: 'openrouter',
-        providerModel: 'openai/gpt-image-1',
+        provider: 'comfy',
+        providerModel: 'base.safetensors',
         ...patch
     };
 }
@@ -35,7 +35,7 @@ describe('shared media generation jobs', () => {
         const baseJob: GeneratorJob = {
             id: 17,
             mode: 'image_generate',
-            provider: 'openrouter',
+            provider: 'comfy',
             status: 'queued',
             source: 'chat',
             mediaType: 'image',
@@ -47,7 +47,7 @@ describe('shared media generation jobs', () => {
             'fetch',
             vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
                 const url = String(input);
-                const body = init?.body ? JSON.parse(String(init.body)) : null;
+                const body = typeof init?.body === 'string' ? JSON.parse(String(init.body)) : null;
                 requests.push({ url, body });
                 if (url === '/api/generator/jobs') {
                     return new Response(JSON.stringify({ jobs: [baseJob] }), { status: 201 });
@@ -71,15 +71,14 @@ describe('shared media generation jobs', () => {
                         { status: 200 }
                     );
                 }
-                if (url === 'https://openrouter.ai/api/v1/images') {
-                    return new Response(
-                        JSON.stringify({
-                            data: [{ b64_json: 'aW1hZ2U=', media_type: 'image/png' }]
-                        }),
-                        { status: 200 }
-                    );
-                }
-                if (url === '/api/media/store') {
+                if (url.endsWith('/prompt')) return Response.json({ prompt_id: 'p' });
+                if (url.endsWith('/history/p'))
+                    return Response.json({
+                        p: { outputs: { 1: { images: [{ filename: 'scene.png' }] } } }
+                    });
+                if (url.includes('/view?'))
+                    return new Response('image', { headers: { 'Content-Type': 'image/png' } });
+                if (url === '/api/media/upload') {
                     return new Response(JSON.stringify({ url: '/app/media/generated.png' }), {
                         status: 200
                     });
@@ -112,7 +111,7 @@ describe('shared media generation jobs', () => {
                 executionBackend: 'local',
                 characterId: 'char-1',
                 messageId: 'message-2',
-                providerModel: 'openai/gpt-image-1'
+                providerModel: 'base.safetensors'
             })
         );
         expect(
@@ -127,7 +126,7 @@ describe('shared media generation jobs', () => {
         const statuses: string[] = [];
         const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
             const url = String(input);
-            const body = init?.body ? JSON.parse(String(init.body)) : null;
+            const body = typeof init?.body === 'string' ? JSON.parse(String(init.body)) : null;
             if (url === '/api/generator/jobs') {
                 return new Response(
                     JSON.stringify({
@@ -135,7 +134,7 @@ describe('shared media generation jobs', () => {
                             {
                                 id: 22,
                                 mode: 'image_generate',
-                                provider: 'openrouter',
+                                provider: 'comfy',
                                 status: 'queued',
                                 source: 'manual',
                                 mediaType: 'image',
@@ -153,7 +152,7 @@ describe('shared media generation jobs', () => {
                         job: {
                             id: 22,
                             mode: 'image_generate',
-                            provider: 'openrouter',
+                            provider: 'comfy',
                             source: 'manual',
                             mediaType: 'image',
                             executionBackend: 'runpod',

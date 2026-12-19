@@ -6,10 +6,7 @@ import {
     buildChatRequestPreview,
     canPreviewChatRequest
 } from '../src/client/chat-request.ts';
-import {
-    getProtectedSystemPromptBlock,
-    PROTECTED_SYSTEM_PROMPT_BLOCK
-} from '../src/client/static-prompts.ts';
+import { PROTECTED_SYSTEM_PROMPT_BLOCK } from '../src/client/static-prompts.ts';
 
 describe('chat request preview builder', () => {
     beforeEach(() => {
@@ -140,7 +137,7 @@ describe('chat request preview builder', () => {
                 contextMessageCount: 3
             })
         ).toEqual([
-            { role: 'system', content: `System\n\n${PROTECTED_SYSTEM_PROMPT_BLOCK}` },
+            { role: 'system', content: 'System' },
             { role: 'user', content: 'One' },
             { role: 'assistant', content: 'Two' },
             { role: 'user', content: 'Three' }
@@ -162,7 +159,7 @@ describe('chat request preview builder', () => {
         expect(messages).toHaveLength(26);
         expect(messages[0]).toEqual({
             role: 'system',
-            content: `System\n\n${PROTECTED_SYSTEM_PROMPT_BLOCK}`
+            content: 'System'
         });
         expect(messages.slice(1)).toEqual(
             historyMessages.map((message) => ({
@@ -183,7 +180,7 @@ describe('chat request preview builder', () => {
         });
 
         expect(messages).toEqual([
-            { role: 'system', content: `System\n\n${PROTECTED_SYSTEM_PROMPT_BLOCK}` },
+            { role: 'system', content: 'System' },
             {
                 role: 'system',
                 content:
@@ -193,7 +190,7 @@ describe('chat request preview builder', () => {
         ]);
     });
 
-    it('appends the protected image prompt block once to outgoing system prompts', () => {
+    it('strips the legacy prompt block from outgoing system prompts', () => {
         const withExistingBlock = `System\n\n${PROTECTED_SYSTEM_PROMPT_BLOCK}`;
 
         expect(
@@ -204,13 +201,11 @@ describe('chat request preview builder', () => {
             })[0]
         ).toEqual({
             role: 'system',
-            content: withExistingBlock
+            content: 'System'
         });
     });
 
-    it('uses the selected protected image prompt language', () => {
-        const englishBlock = getProtectedSystemPromptBlock('en');
-
+    it('ignores legacy prompt language preferences', () => {
         expect(
             buildChatApiMessages({
                 systemPrompt: 'System',
@@ -220,7 +215,7 @@ describe('chat request preview builder', () => {
             })[0]
         ).toEqual({
             role: 'system',
-            content: `System\n\n${englishBlock}`
+            content: 'System'
         });
     });
 
@@ -249,7 +244,7 @@ describe('chat request preview builder', () => {
         expect(preview.protectedImagePromptLanguage).toBe('none');
     });
 
-    it('adds accepted memory snapshots while preserving raw chat message content', () => {
+    it('adds accepted memory snapshots without legacy image blocks', () => {
         const rawAssistantContent = `Visible reply
 
 ---IMAGE_PROMPT START---
@@ -273,7 +268,7 @@ hidden image prompt
         });
         expect(messages[2]).toEqual({
             role: 'assistant',
-            content: rawAssistantContent
+            content: 'Visible reply'
         });
     });
 });

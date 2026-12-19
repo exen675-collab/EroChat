@@ -387,8 +387,8 @@ export function CharactersView({ controller }: { controller: ModernController })
                                 galleryImages={controller.thumbnailImages}
                             />
                             <i>
-                                {character.messages.length}{' '}
-                                {character.messages.length === 1 ? 'message' : 'messages'}
+                                {1 + (character.otherChats?.length || 0)}{' '}
+                                {character.otherChats?.length ? 'chats' : 'chat'}
                             </i>
                         </button>
                         <div className="m-character-card__body">

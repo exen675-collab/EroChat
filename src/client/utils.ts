@@ -1,4 +1,4 @@
-const SWARM_SAMPLER_ALIASES: Record<string, string> = {
+const IMAGE_SAMPLER_ALIASES: Record<string, string> = {
     'euler a': 'euler_ancestral',
     'euler ancestral': 'euler_ancestral',
     euler_ancestral: 'euler_ancestral',
@@ -43,12 +43,12 @@ export function normalizeBaseUrl(value: unknown): string {
         .replace(/\/$/, '');
 }
 
-export function normalizeSwarmSampler(value: unknown, fallback = 'euler_ancestral'): string {
+export function normalizeImageSampler(value: unknown, fallback = 'euler_ancestral'): string {
     const normalized = String(value || '')
         .trim()
         .toLowerCase();
 
-    return SWARM_SAMPLER_ALIASES[normalized] || fallback;
+    return IMAGE_SAMPLER_ALIASES[normalized] || fallback;
 }
 
 export function normalizeImageScheduler(value: unknown, fallback = 'karras'): string {

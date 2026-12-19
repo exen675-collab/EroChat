@@ -5,7 +5,7 @@ EroChat is a browser app for AI roleplay chat with automatic image generation.
 It connects:
 
 - **OpenRouter** for text replies
-- **SwarmUI**, **ComfyUI**, or **NanoGPT** for image generation
+- **ComfyUI** with standard presets or the bundled MOSS workflow for image generation
 
 The Express backend provides:
 
@@ -146,14 +146,16 @@ npm run test:watch
 
 ### Image provider (optional)
 
-1. Enable image generation if you want automatic reply images.
-2. Choose `SwarmUI`, `ComfyUI`, `NanoGPT`, or `OpenRouter` in **Settings > Providers**.
-3. For `SwarmUI`, start the service, enter its URL, and select a loaded model.
-4. For `ComfyUI`, start it with CORS enabled for the EroChat origin, enter its URL, and select a checkpoint.
-5. For `NanoGPT`, enter the endpoint, API key, and image model.
-6. For `OpenRouter`, reuse the text-provider API key, load the dedicated image models, and select one.
+1. Start ComfyUI with CORS enabled for the EroChat origin. Set its URL in **Settings → Providers**.
+2. In **Settings → Generation**, choose the scene prompt provider and model ID. An empty model uses the configured model for that provider. Automatic images make an extra text request after each complete reply. Disable them to generate only on demand.
+3. For each new or regenerated chat image, the prompt model receives the target message, up to two previous messages, and the character name and appearance or description. It returns an English scene prompt. Existing images and older inline prompt blocks remain stored.
+4. MOSS is the default for new chats unless a standard ComfyUI workflow is already configured. To use a standard preset, disable MOSS in Providers and select a checkpoint in **Create**. The standalone generator has its own workflow selector.
 
-If image generation is disabled, chat works without image provider setup.
+## Chats and memory
+
+Use **New chat** beside a character to start a separate history. **Branch from here** copies the transcript through the selected message. The chat tree shows the parent and original message number. Existing characters start with their current history as chat 1.
+
+Each chat holds up to 200 active messages. Sending requires two free slots. Choose **Compress memory** in the message tools, review the summary and accept it to archive the summarized messages. A single pass covers up to 200 of the oldest active messages. Archived messages and previous images remain available in the transcript.
 
 ## Characters
 
@@ -178,7 +180,7 @@ characters that OpenRouter should avoid repeating (or select none for an empty c
 text model, optionally add a creative brief, and click **Generate character**. Every creative field
 from each selected profile, including its greeting and system prompt, is supplied as anti-repetition
 context. Generation produces a complete editable draft; review its name, emoji avatar, description,
-appearance, background, greeting, system prompt, and context-message count before publishing it.
+appearance, background, greeting, and system prompt before publishing it.
 The selected model applies only to this generation and does not change the chat model.
 
 The browser-stored OpenRouter key is forwarded to the server only for the generation request. It is
@@ -263,10 +265,7 @@ EroChat origin.
 The workflow runs as saved: its models (`pornmasterMoss_v1.safetensors`,
 `moss_image_base_8step_dmd_lora.safetensors`, `qwen3.5_9b_int8_convrot.safetensors`,
 `flux2-vae_small.safetensors`), 1024×1024 size, 8 steps, CFG 1 and sampler. EroChat's presets, the
-active image provider, size, step, and LoRA settings are ignored. Only the prompt is replaced, with
-the whole assistant reply including its image prompt block, and each run gets a random seed as the
-workflow specifies. Images are still created only for replies that contain an image prompt, and
-**Regenerate image** also sends the whole reply. The Create view is unchanged.
+size, step, and LoRA settings are ignored. Each run uses a fresh random seed and a scene prompt from the separate text request. In **Create**, the MOSS workflow uses the prompt you enter directly.
 
 ### Experimental Grok subscription provider
 

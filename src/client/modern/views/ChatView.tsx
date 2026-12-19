@@ -47,6 +47,7 @@ import type { ModernMessage } from '../types.js';
 import type { ModernController } from '../useModernController.js';
 import { CharacterEditor } from './CharactersView.js';
 import { CharacterPanel } from './chat/CharacterPanel.js';
+import { CHAT_CONTEXT_LIMIT } from '../../chat-request.js';
 import { ConversationList } from './chat/ConversationList.js';
 
 const PANEL_STORAGE_KEY = 'erochat-chat-panel';
@@ -144,6 +145,7 @@ function MessageItem({
                         <Pencil size={15} />
                     </button>
                     <button
+                        disabled={Boolean(controller.busy)}
                         aria-label="Branch from here"
                         title="Branch from here"
                         onClick={() => controller.branchFromMessage(message.id)}
@@ -284,6 +286,7 @@ function MessageItem({
                         <ImagePlus size={15} />
                     </button>
                     <button
+                        disabled={Boolean(controller.busy)}
                         aria-label="Branch from here"
                         title="Branch from here"
                         onClick={() => controller.branchFromMessage(message.id)}
@@ -304,13 +307,7 @@ function MemoryNotice({ controller }: { controller: ModernController }) {
     useEffect(() => {
         setText(controller.memoryDraft?.text || '');
     }, [controller.memoryDraft]);
-    const active = controller.messages.filter(
-        (message) => !message.archivedFromModelContext
-    ).length;
-    const limit =
-        controller.currentCharacter?.contextMessageCount ||
-        controller.data.settings.contextMessageCount;
-    const pressure = active >= limit * 2;
+    const pressure = controller.contextFull;
     if (!pressure && !controller.memoryDraft) return null;
     return (
         <section className={`m-memory ${pressure ? 'is-warning' : ''}`}>
@@ -318,7 +315,9 @@ function MemoryNotice({ controller }: { controller: ModernController }) {
                 <div className="m-memory__decision">
                     <div>
                         <strong>Memory review required</strong>
-                        <p>Compress the oldest context block or raise this chat’s limit.</p>
+                        <p>
+                            A turn needs two slots. Compress up to 200 active messages to continue.
+                        </p>
                     </div>
                     <div>
                         <Button
@@ -331,9 +330,6 @@ function MemoryNotice({ controller }: { controller: ModernController }) {
                                 <Archive size={16} />
                             )}{' '}
                             Compress memory
-                        </Button>
-                        <Button onClick={() => controller.increaseContextLimit(20)}>
-                            Increase +20
                         </Button>
                     </div>
                 </div>
@@ -349,7 +345,11 @@ function MemoryNotice({ controller }: { controller: ModernController }) {
                         />
                     </label>
                     <div>
-                        <Button variant="primary" onClick={() => controller.acceptMemory(text)}>
+                        <Button
+                            variant="primary"
+                            disabled={!text.trim()}
+                            onClick={() => controller.acceptMemory(text)}
+                        >
                             <Check size={16} /> Accept
                         </Button>
                         <Button
@@ -430,7 +430,7 @@ function ChatPane({
     // Async handlers read the latest drafts after awaiting, not the values they closed over.
     const latestDrafts = useRef(drafts);
     latestDrafts.current = drafts;
-    const characterId = controller.currentCharacter?.id || '';
+    const characterId = controller.chatId || '';
     const draft = drafts[characterId] || '';
     const setDraft = (value: string) =>
         setDrafts((current) => ({ ...current, [characterId]: value }));
@@ -447,7 +447,7 @@ function ChatPane({
     const followBottom = useRef(true);
     const lastScrollTop = useRef(0);
     const character = controller.currentCharacter;
-    const activeCharacterId = useRef(character?.id);
+    const activeCharacterId = useRef(characterId);
     const messages = controller.messages;
     const maxComposerHeight = Math.max(
         MIN_COMPOSER_HEIGHT,
@@ -461,13 +461,16 @@ function ChatPane({
         lastScrollTop.current = stream.scrollTop;
     };
     useLayoutEffect(() => {
-        activeCharacterId.current = character?.id;
+        activeCharacterId.current = characterId;
         followBottom.current = true;
         setShowJump(false);
         setSuggestions([]);
+        setEditing(null);
+        setPreview(null);
+        setMenuOpen(false);
         setShowArchived(false);
         scrollToBottom();
-    }, [character?.id]);
+    }, [characterId]);
     useLayoutEffect(() => {
         if (followBottom.current) scrollToBottom();
         else setShowJump(true);
@@ -503,7 +506,7 @@ function ChatPane({
 
     async function suggest() {
         setMenuOpen(false);
-        const requestedFor = character?.id;
+        const requestedFor = characterId;
         const result = await controller.fetchSuggestions();
         // Suggestions written for a conversation the user has since left must not appear in this one.
         if (activeCharacterId.current === requestedFor) setSuggestions(result);
@@ -521,7 +524,13 @@ function ChatPane({
 
     async function submit() {
         followBottom.current = true;
-        if (!draft.trim() || controller.busy || !controller.currentCharacter) return;
+        if (
+            controller.contextFull ||
+            !draft.trim() ||
+            controller.busy ||
+            !controller.currentCharacter
+        )
+            return;
         const pending = controller.sendMessage(draft);
         setDraft('');
         setSuggestions([]);
@@ -546,8 +555,7 @@ function ChatPane({
     const shownMessages = showArchived
         ? messages
         : messages.filter((message) => !message.archivedFromModelContext);
-    const limit =
-        (character?.contextMessageCount || controller.data.settings.contextMessageCount) * 2;
+    const limit = CHAT_CONTEXT_LIMIT;
     const memoryCount = character?.memorySnapshots?.length || 0;
     const backdrop = getCharacterThumbnailUrl(character, controller.thumbnailImages);
     const lastAssistantId = [...messages]
@@ -555,6 +563,7 @@ function ChatPane({
         .find((message) => message.role === 'assistant')?.id;
     const waiting =
         controller.busy === 'chat' &&
+        messages.some((message) => message.isStreaming) &&
         !messages.some((message) => message.isStreaming && Boolean(message.content));
     const chatBusy = controller.busy === 'chat';
 
@@ -580,7 +589,12 @@ function ChatPane({
                     size={36}
                 />
                 <div className="m-chat__title">
-                    <strong>{character?.name}</strong>
+                    <strong>
+                        {character?.name}
+                        {character?.otherChats?.length
+                            ? ' · Chat ' + (character.chatNumber || 1)
+                            : ''}
+                    </strong>
                     <span aria-label="Conversation memory status">
                         <Brain size={12} /> {active}/{limit} in context
                         <span className="m-chat__meta-extra">
@@ -689,7 +703,7 @@ function ChatPane({
                         const memoryEdge =
                             previous?.archivedFromModelContext && !message.archivedFromModelContext;
                         return (
-                            <Fragment key={message.id}>
+                            <Fragment key={characterId + message.id}>
                                 {memoryEdge && (
                                     <div className="m-day m-day--memory">
                                         Earlier messages live in memory
@@ -705,12 +719,17 @@ function ChatPane({
                                     canRegenerate={
                                         message.id === lastAssistantId &&
                                         messages.at(-1)?.id === message.id &&
-                                        messages.some((item) => item.role === 'user') &&
+                                        messages.some(
+                                            (item) =>
+                                                item.role === 'user' &&
+                                                !item.archivedFromModelContext
+                                        ) &&
                                         !controller.busy
                                     }
                                     canContinue={
                                         message.role === 'assistant' &&
                                         messages.at(-1)?.id === message.id &&
+                                        !message.archivedFromModelContext &&
                                         !!message.content.trim() &&
                                         !controller.busy
                                     }
@@ -859,7 +878,9 @@ function ChatPane({
                             className="m-send"
                             aria-label="Send"
                             onClick={() => void submit()}
-                            disabled={!draft.trim() || Boolean(controller.busy)}
+                            disabled={
+                                controller.contextFull || !draft.trim() || Boolean(controller.busy)
+                            }
                         >
                             <ArrowUp size={18} />
                         </button>
@@ -943,6 +964,7 @@ export function ChatView({ controller }: { controller: ModernController }) {
             <aside className="m-panel" aria-label="Character details" hidden={!panelOpen}>
                 {panelOpen && (
                     <CharacterPanel
+                        key={controller.chatId}
                         controller={controller}
                         onClose={() => togglePanel(false)}
                         onEdit={() => setEditingCharacter(true)}

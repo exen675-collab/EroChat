@@ -1,6 +1,8 @@
 // @ts-nocheck
-import { buildSystemPromptWithStaticBlocks } from './static-prompts.js';
-import { getActiveRawMessages } from './utils.js';
+import { stripProtectedSystemPromptBlocks } from './static-prompts.js';
+import { getAssistantVisibleText, getActiveRawMessages } from './utils.js';
+
+export const CHAT_CONTEXT_LIMIT = 200;
 
 export const CHAT_REQUEST_DEFAULTS = Object.freeze({
     temperature: 0.9,
@@ -40,10 +42,9 @@ export function canPreviewChatRequest(draftMessage, isGenerating = false) {
 
 export function buildChatApiMessages({
     systemPrompt,
-    protectedImagePromptLanguage = 'pl',
     historyMessages = [],
     draftMessage = '',
-    contextMessageCount = 20,
+    contextMessageCount = 200,
     memorySnapshots = []
 }) {
     void contextMessageCount;
@@ -52,7 +53,10 @@ export function buildChatApiMessages({
         .filter((message) => message && typeof message.content === 'string' && message.role)
         .map((message) => ({
             role: message.role,
-            content: message.content
+            content:
+                message.role === 'assistant'
+                    ? getAssistantVisibleText(message.content)
+                    : message.content
         }))
         .filter((message) => message.content);
 
@@ -68,20 +72,20 @@ export function buildChatApiMessages({
     return [
         {
             role: 'system',
-            content: buildSystemPromptWithStaticBlocks(systemPrompt, protectedImagePromptLanguage)
+            content: stripProtectedSystemPromptBlocks(systemPrompt)
         },
         ...(memoryContextMessage ? [memoryContextMessage] : []),
-        ...nextMessages
+        ...nextMessages.slice(-CHAT_CONTEXT_LIMIT)
     ];
 }
 
 export function buildChatRequestPreview({
     draftMessage = '',
     systemPrompt = '',
-    protectedImagePromptLanguage = 'pl',
+    protectedImagePromptLanguage = 'none',
     historyMessages = [],
     memorySnapshots = [],
-    contextMessageCount = 20,
+    contextMessageCount = 200,
     openrouterKey = '',
     openrouterModel = '',
     currentUrl = '',

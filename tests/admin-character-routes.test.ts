@@ -242,7 +242,7 @@ describe.sequential('admin character routes', () => {
                 jobs: [
                     {
                         mode: 'image_generate',
-                        provider: 'openrouter',
+                        provider: 'comfy',
                         prompt: 'A linked chat scene',
                         source: 'chat',
                         mediaType: 'image',

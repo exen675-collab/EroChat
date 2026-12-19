@@ -6,11 +6,7 @@ import type {
 } from './types.js';
 
 export function modelForProvider(settings: ModernSettings, preset: MediaGenerationPreset): string {
-    if (preset.providerModel) return preset.providerModel;
-    if (preset.provider === 'comfy') return settings.comfyModel;
-    if (preset.provider === 'nanogpt') return settings.nanogptModel;
-    if (preset.provider === 'openrouter') return settings.openrouterImageModel;
-    return settings.swarmModel;
+    return preset.providerModel || settings.comfyModel;
 }
 
 export function findMediaPreset(

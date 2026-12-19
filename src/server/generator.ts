@@ -2,7 +2,7 @@ import type { Database } from './database';
 import { normalizeIntegerArray, parseJsonObject } from './utils';
 
 const GENERATOR_ALLOWED_MODES = new Set(['image_generate', 'video_generate']);
-const GENERATOR_ALLOWED_PROVIDERS = new Set(['swarm', 'comfy', 'nanogpt', 'openrouter']);
+const GENERATOR_ALLOWED_PROVIDERS = new Set(['comfy']);
 const GENERATOR_ALLOWED_STATUSES = new Set([
     'queued',
     'starting',

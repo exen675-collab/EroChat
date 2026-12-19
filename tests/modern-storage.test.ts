@@ -154,8 +154,8 @@ describe('per-user app storage', () => {
         );
 
         expect(chatPreset).toMatchObject({
-            provider: 'openrouter',
-            providerModel: 'openai/gpt-image-1',
+            provider: 'comfy',
+            providerModel: '',
             width: 1024,
             height: 1024,
             steps: 30

@@ -6,10 +6,10 @@ import { defaultCharacter, defaultGeneratorPrefs, defaultSettings } from '../src
 describe('default config', () => {
     it('keeps the main app defaults stable', () => {
         expect(defaultSettings.textProvider).toBe('openrouter');
-        expect(defaultSettings.imageProvider).toBe('swarm');
-        expect(defaultSettings.protectedImagePromptLanguage).toBe('pl');
+        expect(defaultSettings.imageProvider).toBe('comfy');
+        expect(defaultSettings.protectedImagePromptLanguage).toBe('none');
         expect(defaultSettings.enableImageGeneration).toBe(true);
-        expect(defaultSettings.contextMessageCount).toBe(20);
+        expect(defaultSettings.contextMessageCount).toBe(200);
         expect(defaultSettings.messageInputHeight).toBe(192);
         expect(defaultSettings.openrouterReasoningEnabled).toBe(false);
         expect(defaultSettings.openrouterReasoningEffort).toBe('medium');
@@ -18,7 +18,7 @@ describe('default config', () => {
 
     it('keeps generator defaults stable', () => {
         expect(defaultGeneratorPrefs.mode).toBe('image_generate');
-        expect(defaultGeneratorPrefs.provider).toBe('swarm');
+        expect(defaultGeneratorPrefs.provider).toBe('comfy');
         expect(defaultGeneratorPrefs.batchCount).toBe(1);
         expect(defaultGeneratorPrefs.promptPresets).toEqual([]);
         expect(defaultGeneratorPrefs.defaultChatPresetId).toBe('chat-default');

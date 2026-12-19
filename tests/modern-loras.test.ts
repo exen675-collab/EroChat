@@ -26,32 +26,6 @@ describe('LoRA settings', () => {
         expect(parseLoras(formatLoras(loras))).toEqual(loras);
     });
 
-    it('sends LoRA names and weights to SwarmUI', async () => {
-        const fetchMock = vi.fn<typeof fetch>(async (input) =>
-            String(input).endsWith('/API/GetNewSession')
-                ? new Response(JSON.stringify({ session_id: 's' }))
-                : new Response(JSON.stringify({ images: ['/Output/a.png'] }))
-        );
-        vi.stubGlobal('fetch', fetchMock);
-        await generateImages(
-            {
-                ...defaultSettings,
-                imageProvider: 'swarm',
-                swarmUrl: 'http://lora-swarm.test',
-                swarmModel: 'm'
-            } as ModernSettings,
-            { prompt: 'Portrait', loras }
-        );
-
-        const [, init] = fetchMock.mock.calls.find(([url]) =>
-            String(url).endsWith('/API/GenerateText2Image')
-        )!;
-        expect(JSON.parse(String(init?.body))).toMatchObject({
-            loras: 'portrait-style,detail',
-            loraweights: '0.8,1'
-        });
-    });
-
     it('chains ComfyUI LoRA loaders between the checkpoint and the sampler', async () => {
         vi.useFakeTimers();
         const fetchMock = vi.fn<typeof fetch>(async (input) => {

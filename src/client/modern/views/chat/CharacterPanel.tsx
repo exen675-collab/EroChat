@@ -1,4 +1,5 @@
 import { Eraser, GalleryHorizontalEnd, LoaderCircle, Pencil, X } from 'lucide-react';
+import { CHAT_CONTEXT_LIMIT } from '../../../chat-request.js';
 import { useState } from 'react';
 import { getCharacterThumbnailUrl } from '../../character-thumbnails.js';
 import { Button, Modal } from '../../components/ui.js';
@@ -24,8 +25,7 @@ export function CharacterPanel({
     const messages = controller.messages;
     const active = messages.filter((message) => !message.archivedFromModelContext).length;
     const archived = messages.length - active;
-    const limit =
-        (character.contextMessageCount || controller.data.settings.contextMessageCount) * 2;
+    const limit = CHAT_CONTEXT_LIMIT;
     const percent = Math.min(100, Math.round((active / Math.max(1, limit)) * 100));
     const memories = [...(character.memorySnapshots || [])].reverse();
     const scenes = messages
@@ -102,19 +102,14 @@ export function CharacterPanel({
                 </section>
             )}
             <section className="m-panel__section">
-                <div className="m-panel__label">
-                    Context
-                    <button onClick={() => controller.increaseContextLimit(20)}>
-                        Increase +20
-                    </button>
-                </div>
+                <div className="m-panel__label">Context</div>
                 <div
                     className={`m-meter ${percent >= 100 ? 'is-full' : ''}`}
                     role="meter"
                     aria-label="Context usage"
                     aria-valuemin={0}
                     aria-valuemax={limit}
-                    aria-valuenow={active}
+                    aria-valuenow={Math.min(active, limit)}
                 >
                     <i style={{ width: `${percent}%` }} />
                 </div>

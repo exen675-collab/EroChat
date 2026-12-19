@@ -1,6 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { CHAT_CONTEXT_LIMIT } from '../chat-request.js';
 import type { BootstrapUser } from '../auth.js';
-import { extractImagePrompt, getAssistantReadableText, getAssistantVisibleText } from '../utils.js';
+import { activeChat, allChats, changeChatMessages, createChat, switchChat } from './chats.js';
+import { sceneMessages } from './image-prompt.js';
+import { getAssistantReadableText, getAssistantVisibleText } from '../utils.js';
 import {
     createChatPreview,
     deleteGeneratorAsset,
@@ -104,16 +107,16 @@ function editableCharacterFields(character: ModernCharacter): Partial<ModernChar
 function removeMessages(
     state: ModernPersistedState,
     characterId: string,
+    chatId: string,
     messageIds: Set<string>
 ): ModernPersistedState {
     return {
         ...state,
         characters: state.characters.map((character) =>
             character.id === characterId
-                ? {
-                      ...character,
-                      messages: character.messages.filter((message) => !messageIds.has(message.id))
-                  }
+                ? changeChatMessages(character, chatId, (messages) =>
+                      messages.filter((message) => !messageIds.has(message.id))
+                  )
                 : character
         )
     };
@@ -141,13 +144,15 @@ export function useModernController(initialUser: BootstrapUser) {
     const [olderAssetsCursor, setOlderAssetsCursor] = useState<number | null>(null);
     const [loadingOlderAssets, setLoadingOlderAssets] = useState(false);
     const [busy, setBusy] = useState<string | null>(null);
-    // Unsent composer text per character, kept here so it outlives the chat view.
+    // Unsent composer text per chat, kept here so it outlives the chat view.
     const [chatDrafts, setChatDrafts] = useState<Record<string, string>>({});
     const [notices, setNotices] = useState<Notice[]>([]);
     const [memoryDraft, setMemoryDraft] = useState<{
         characterId: string;
+        chatId: string;
         text: string;
         messageIds: string[];
+        contents: string[];
     } | null>(null);
     const audioRef = useRef<HTMLAudioElement | null>(null);
 
@@ -181,6 +186,10 @@ export function useModernController(initialUser: BootstrapUser) {
         [data.characters, data.currentCharacterId]
     );
     const messages = currentCharacter?.messages || [];
+    const chatId = currentCharacter && activeChat(currentCharacter).chatId;
+    const contextFull =
+        messages.filter((message) => !message.archivedFromModelContext).length + 2 >
+        CHAT_CONTEXT_LIMIT;
 
     const notify = useCallback((message: string, type: Notice['type'] = 'info') => {
         const notice = { id: id(), message, type };
@@ -224,7 +233,7 @@ export function useModernController(initialUser: BootstrapUser) {
         }));
     }, []);
 
-    // Saving a new character makes it the active one (branching relies on this). Editing an
+    // Saving a new character makes it the active one. Editing an
     // existing character changes only the fields the editor owns, because the editor's copy can be
     // stale: replies may have streamed in, and the active character must not change.
     const saveCharacter = useCallback(
@@ -339,17 +348,16 @@ export function useModernController(initialUser: BootstrapUser) {
     }, []);
 
     const updateMessageMedia = useCallback(
-        (characterId: string, messageId: string, patch: Partial<ModernMessage>) => {
+        (characterId: string, chatId: string, messageId: string, patch: Partial<ModernMessage>) => {
             setData((current) => ({
                 ...current,
                 characters: current.characters.map((character) =>
                     character.id === characterId
-                        ? {
-                              ...character,
-                              messages: character.messages.map((message) =>
+                        ? changeChatMessages(character, chatId, (messages) =>
+                              messages.map((message) =>
                                   message.id === messageId ? { ...message, ...patch } : message
                               )
-                          }
+                          )
                         : character
                 )
             }));
@@ -361,15 +369,26 @@ export function useModernController(initialUser: BootstrapUser) {
         async (
             character: ModernCharacter,
             messageId: string,
-            prompt: string,
+            scene: Pick<ModernMessage, 'role' | 'content'>[],
             source: MediaJobSource
         ) => {
             const preset = chatMediaPreset(data.generatorPrefs, character);
-            updateMessageMedia(character.id, messageId, {
+            updateMessageMedia(character.id, activeChat(character).chatId, messageId, {
                 mediaStatus: 'queued',
                 mediaError: null
             });
             try {
+                const settings = data.settings;
+                const model = settings.imagePromptModel?.trim();
+                const prompt = await sendUtilityRequest(
+                    {
+                        ...settings,
+                        textProvider: settings.imagePromptProvider || settings.textProvider,
+                        grokModel: model || settings.grokModel
+                    },
+                    sceneMessages(character, scene),
+                    { model, maxTokens: 400 }
+                );
                 const input = {
                     settings: data.settings,
                     prompt,
@@ -378,7 +397,7 @@ export function useModernController(initialUser: BootstrapUser) {
                     messageId,
                     onJobChange: (job: GeneratorJob) => {
                         upsertGeneratorJob(job);
-                        updateMessageMedia(character.id, messageId, {
+                        updateMessageMedia(character.id, activeChat(character).chatId, messageId, {
                             mediaJobId: job.id,
                             mediaStatus: job.status,
                             mediaError: job.errorMessage || null
@@ -390,7 +409,7 @@ export function useModernController(initialUser: BootstrapUser) {
                     : await runMediaGeneration({ ...input, preset });
                 const asset = result.assets[0];
                 if (!asset) throw new Error('The media job completed without an asset.');
-                updateMessageMedia(character.id, messageId, {
+                updateMessageMedia(character.id, activeChat(character).chatId, messageId, {
                     imageUrl: asset.mediaType === 'image' ? asset.url : null,
                     videoUrl: asset.mediaType === 'video' ? asset.url : null,
                     mediaJobId: result.job.id,
@@ -410,7 +429,7 @@ export function useModernController(initialUser: BootstrapUser) {
                 });
             } catch (error) {
                 const message = (error as Error).message;
-                updateMessageMedia(character.id, messageId, {
+                updateMessageMedia(character.id, activeChat(character).chatId, messageId, {
                     mediaStatus: 'failed',
                     mediaError: message
                 });
@@ -450,7 +469,9 @@ export function useModernController(initialUser: BootstrapUser) {
             const retirePreviousReplies = () => {
                 if (previousReplies.length === 0) return;
                 const retired = new Set(previousReplies.map((message) => message.id));
-                setData((current) => removeMessages(current, characterId, retired));
+                setData((current) =>
+                    removeMessages(current, characterId, activeChat(character).chatId, retired)
+                );
             };
             setBusy('chat');
             try {
@@ -461,34 +482,41 @@ export function useModernController(initialUser: BootstrapUser) {
                     content,
                     (streamedContent) => {
                         streamed = streamedContent;
-                        updateMessageMedia(characterId, assistant.id, {
-                            content: streamedContent,
-                            isStreaming: true
-                        });
+                        updateMessageMedia(
+                            characterId,
+                            activeChat(character).chatId,
+                            assistant.id,
+                            {
+                                content: streamedContent,
+                                isStreaming: true
+                            }
+                        );
                     },
                     abort.signal
                 );
-                updateMessageMedia(characterId, assistant.id, {
+                updateMessageMedia(characterId, activeChat(character).chatId, assistant.id, {
                     content: raw,
                     isStreaming: false
                 });
                 retirePreviousReplies();
                 recordUsage('assistant', { model: textModelLabel(data.settings) });
-                const imagePrompt = extractImagePrompt(raw);
-                if (data.settings.enableImageGeneration && imagePrompt) {
+                if (data.settings.enableImageGeneration)
                     void generateMessageMedia(
                         character,
                         assistant.id,
-                        data.settings.comfyMossWorkflow ? raw.trim() : imagePrompt,
+                        [
+                            ...history.slice(-1),
+                            { role: 'user', content },
+                            { role: 'assistant', content: raw }
+                        ],
                         'chat'
                     );
-                }
                 return true;
             } catch (error) {
                 const stopped = abort.signal.aborted;
                 if (stopped && streamed.trim()) {
                     // Keep what already arrived when the user stops the reply.
-                    updateMessageMedia(characterId, assistant.id, {
+                    updateMessageMedia(characterId, activeChat(character).chatId, assistant.id, {
                         content: streamed,
                         isStreaming: false
                     });
@@ -496,7 +524,14 @@ export function useModernController(initialUser: BootstrapUser) {
                     return true;
                 }
                 // Nothing usable arrived, so only the placeholder goes and earlier replies remain.
-                setData((current) => removeMessages(current, characterId, new Set([assistant.id])));
+                setData((current) =>
+                    removeMessages(
+                        current,
+                        characterId,
+                        activeChat(character).chatId,
+                        new Set([assistant.id])
+                    )
+                );
                 if (!stopped) notify((error as Error).message, 'error');
                 return stopped;
             } finally {
@@ -514,7 +549,7 @@ export function useModernController(initialUser: BootstrapUser) {
     const sendMessage = useCallback(
         async (draft: string) => {
             const content = draft.trim();
-            if (!content || busy || !currentCharacter) return false;
+            if (!content || busy || contextFull || !currentCharacter) return false;
             const userMessage: ModernMessage = {
                 id: id(),
                 role: 'user',
@@ -544,13 +579,19 @@ export function useModernController(initialUser: BootstrapUser) {
             recordUsage('user', { prompt: content });
             return streamReply(currentCharacter, messages, content, assistant);
         },
-        [busy, currentCharacter, messages, recordUsage, streamReply]
+        [busy, contextFull, currentCharacter, messages, recordUsage, streamReply]
     );
 
     /** Extends the last reply where it ends, e.g. after it was cut off or stopped. */
     const continueReply = useCallback(async () => {
         const last = messages.at(-1);
-        if (busy || !currentCharacter || last?.role !== 'assistant' || !last.content.trim()) {
+        if (
+            busy ||
+            !currentCharacter ||
+            last?.role !== 'assistant' ||
+            last.archivedFromModelContext ||
+            !last.content.trim()
+        ) {
             return false;
         }
         const character = currentCharacter;
@@ -571,34 +612,29 @@ export function useModernController(initialUser: BootstrapUser) {
                 CONTINUE_INSTRUCTION,
                 (streamedContent) => {
                     streamed = streamedContent;
-                    updateMessageMedia(character.id, last.id, {
+                    updateMessageMedia(character.id, activeChat(character).chatId, last.id, {
                         content: extended(streamedContent)
                     });
                 },
                 abort.signal
             );
             const content = extended(raw);
-            updateMessageMedia(character.id, last.id, { content });
+            updateMessageMedia(character.id, activeChat(character).chatId, last.id, { content });
             recordUsage('assistant', { model: textModelLabel(data.settings) });
-            const imagePrompt = extractImagePrompt(raw);
-            if (
-                data.settings.enableImageGeneration &&
-                imagePrompt &&
-                !last.imageUrl &&
-                !last.videoUrl
-            ) {
+            if (data.settings.enableImageGeneration && !last.imageUrl && !last.videoUrl)
                 void generateMessageMedia(
                     character,
                     last.id,
-                    data.settings.comfyMossWorkflow ? content.trim() : imagePrompt,
+                    [...messages.slice(-3, -1), { ...last, content }],
                     'chat'
                 );
-            }
             return true;
         } catch (error) {
             const stopped = abort.signal.aborted;
             if (stopped && streamed.trim()) return true;
-            updateMessageMedia(character.id, last.id, { content: original });
+            updateMessageMedia(character.id, activeChat(character).chatId, last.id, {
+                content: original
+            });
             if (!stopped) notify((error as Error).message, 'error');
             return stopped;
         } finally {
@@ -621,7 +657,7 @@ export function useModernController(initialUser: BootstrapUser) {
         if (busy || !currentCharacter) return false;
         let userIndex = messages.length - 1;
         while (userIndex >= 0 && messages[userIndex].role !== 'user') userIndex -= 1;
-        if (userIndex < 0) return false;
+        if (userIndex < 0 || messages[userIndex].archivedFromModelContext) return false;
         const previousReplies = messages.slice(userIndex + 1);
         const assistant = succeedingVersion(previousReplies.at(-1), {
             id: id(),
@@ -704,26 +740,26 @@ export function useModernController(initialUser: BootstrapUser) {
         });
     }, []);
 
-    const branchFromMessage = useCallback(
-        (messageId: string) => {
-            if (!currentCharacter) return;
-            const index = messages.findIndex((message) => message.id === messageId);
-            if (index < 0) return;
-            const branched: ModernCharacter = {
-                ...currentCharacter,
-                id: id(),
-                name: `${currentCharacter.name} — Branch`,
-                isDefault: false,
-                messages: messages.slice(0, index + 1).map((message) => ({ ...message })),
-                memorySnapshots: [...(currentCharacter.memorySnapshots || [])],
-                openrouterSessionId: null
-            };
-            saveCharacter(branched);
-            setView('chat');
-            notify('Created a new branched conversation.', 'success');
-        },
-        [currentCharacter, messages, notify, saveCharacter, setView]
-    );
+    const openChat = useCallback((characterId: string, targetId?: string, from?: string) => {
+        const newId = id();
+        setData((current) => ({
+            ...current,
+            currentCharacterId: characterId,
+            currentView: 'chat',
+            characters: current.characters.map((character) => {
+                if (character.id !== characterId) return character;
+                const target =
+                    targetId && allChats(character).find((chat) => chat.chatId === targetId);
+                const next = target
+                    ? switchChat(character, target)
+                    : createChat(character, newId, from);
+                return { ...next, lastUsedAt: new Date().toISOString() };
+            })
+        }));
+    }, []);
+    const branchFromMessage = (messageId: string) => {
+        if (currentCharacter && !busy) openChat(currentCharacter.id, undefined, messageId);
+    };
 
     const regenerateMessageImage = useCallback(
         async (messageId: string) => {
@@ -731,13 +767,12 @@ export function useModernController(initialUser: BootstrapUser) {
             if (busy) return;
             const message = messages.find((item) => item.id === messageId);
             if (!message) return;
-            const prompt = data.settings.comfyMossWorkflow
-                ? message.content.trim()
-                : extractImagePrompt(message.content) || getAssistantVisibleText(message.content);
+            const end = messages.indexOf(message) + 1;
+            const scene = messages.slice(Math.max(0, end - 3), end);
             setBusy(`image:${messageId}`);
             try {
                 if (currentCharacter) {
-                    await generateMessageMedia(currentCharacter, messageId, prompt, 'regenerate');
+                    await generateMessageMedia(currentCharacter, messageId, scene, 'regenerate');
                 }
             } finally {
                 setBusy(null);
@@ -789,8 +824,7 @@ export function useModernController(initialUser: BootstrapUser) {
     const compressMemory = useCallback(async () => {
         if (busy || !currentCharacter) return;
         const active = messages.filter((message) => !message.archivedFromModelContext);
-        const limit = currentCharacter.contextMessageCount || data.settings.contextMessageCount;
-        const block = active.slice(0, Math.min(limit, active.length));
+        const block = active.slice(0, CHAT_CONTEXT_LIMIT);
         if (!block.length) return;
         const characterId = currentCharacter.id;
         setBusy('memory');
@@ -813,7 +847,13 @@ export function useModernController(initialUser: BootstrapUser) {
             ]);
             // A summary that finishes after the user switched chats belongs to the chat it summarized,
             // so the draft remembers that character and is shown and accepted only there.
-            setMemoryDraft({ characterId, text, messageIds: block.map((message) => message.id) });
+            setMemoryDraft({
+                characterId,
+                chatId: activeChat(currentCharacter).chatId,
+                text,
+                contents: block.map((message) => message.content),
+                messageIds: block.map((message) => message.id)
+            });
         } catch (error) {
             notify((error as Error).message, 'error');
         } finally {
@@ -823,7 +863,22 @@ export function useModernController(initialUser: BootstrapUser) {
 
     const acceptMemory = useCallback(
         (text: string) => {
-            if (!memoryDraft) return;
+            if (!memoryDraft || !text.trim() || memoryDraft.chatId !== chatId) return;
+            const ids = new Set(memoryDraft.messageIds);
+            const active = messages.filter(
+                (message) => !message.archivedFromModelContext && ids.has(message.id)
+            );
+            if (
+                active.length !== ids.size ||
+                active.some((message, index) => message.content !== memoryDraft.contents[index])
+            ) {
+                setMemoryDraft(null);
+                notify(
+                    'The summarized messages changed. Compress again to update the summary.',
+                    'warning'
+                );
+                return;
+            }
             const snapshot: MemorySnapshot = {
                 id: id(),
                 finalText: text.trim(),
@@ -838,7 +893,7 @@ export function useModernController(initialUser: BootstrapUser) {
                               ...character,
                               memorySnapshots: [...(character.memorySnapshots || []), snapshot],
                               messages: character.messages.map((message) =>
-                                  memoryDraft.messageIds.includes(message.id)
+                                  ids.has(message.id)
                                       ? {
                                             ...message,
                                             archivedFromModelContext: true,
@@ -853,7 +908,7 @@ export function useModernController(initialUser: BootstrapUser) {
             setMemoryDraft(null);
             notify('Memory snapshot accepted.', 'success');
         },
-        [memoryDraft, notify]
+        [chatId, messages, memoryDraft, notify]
     );
 
     const updateMemory = useCallback((snapshotId: string, text: string) => {
@@ -903,26 +958,6 @@ export function useModernController(initialUser: BootstrapUser) {
         }));
     }, []);
 
-    const increaseContextLimit = useCallback((amount: number) => {
-        setData((current) => ({
-            ...current,
-            settings: {
-                ...current.settings,
-                contextMessageCount: current.settings.contextMessageCount + amount
-            },
-            characters: current.characters.map((character) =>
-                character.id === current.currentCharacterId
-                    ? {
-                          ...character,
-                          contextMessageCount:
-                              (character.contextMessageCount ||
-                                  current.settings.contextMessageCount) + amount
-                      }
-                    : character
-            )
-        }));
-    }, []);
-
     // Memories summarize the cleared messages and are sent with every request, so they go too;
     // otherwise the fresh conversation would still recall the old one.
     const clearChat = useCallback(() => {
@@ -930,7 +965,7 @@ export function useModernController(initialUser: BootstrapUser) {
             ...current,
             characters: current.characters.map((character) =>
                 character.id === current.currentCharacterId
-                    ? { ...character, messages: [], memorySnapshots: [] }
+                    ? { ...character, messages: [], memorySnapshots: [], openrouterSessionId: null }
                     : character
             )
         }));
@@ -1059,7 +1094,11 @@ export function useModernController(initialUser: BootstrapUser) {
 
     // A draft is shown only in the chat it summarizes, and waits there while the user is elsewhere.
     const visibleMemoryDraft =
-        memoryDraft && memoryDraft.characterId === currentCharacter?.id ? memoryDraft : null;
+        memoryDraft &&
+        memoryDraft.chatId === chatId &&
+        memoryDraft.characterId === currentCharacter?.id
+            ? memoryDraft
+            : null;
 
     return {
         persistence,
@@ -1106,7 +1145,9 @@ export function useModernController(initialUser: BootstrapUser) {
         acceptMemory,
         updateMemory,
         forgetMemory,
-        increaseContextLimit,
+        openChat,
+        chatId,
+        contextFull,
         clearChat,
         playTts,
         setGalleryFilters,

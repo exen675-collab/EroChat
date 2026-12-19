@@ -28,7 +28,7 @@ import { Button, IconButton, useDialog } from '../components/ui.js';
 import { parseModernBackup } from '../storage.js';
 import type { ModernSettings } from '../types.js';
 import type { ModernController } from '../useModernController.js';
-import { ProviderSettings } from './ProviderSettings.js';
+
 import { SettingsSection } from './SettingsSection.js';
 
 // Matches the server's rule for a credit balance: a whole number from 0 to 1,000,000,000.
@@ -371,42 +371,17 @@ export function SettingsPanel({
                             </SettingsSection>
                             <SettingsSection
                                 title="Image providers"
-                                description="Configure provider connections here. Choose image models and tuning in Create."
+                                description="Choose a checkpoint for standard ComfyUI presets in Create."
                             >
                                 <label className="m-field">
-                                    <span>Active provider</span>
-                                    <select
-                                        value={settings.imageProvider}
+                                    <span>ComfyUI URL</span>
+                                    <input
+                                        value={settings.comfyUrl}
                                         onChange={(event) =>
-                                            update({ imageProvider: event.target.value as any })
+                                            update({ comfyUrl: event.target.value })
                                         }
-                                    >
-                                        <option value="swarm">SwarmUI</option>
-                                        <option value="comfy">ComfyUI</option>
-                                        <option value="nanogpt">NanoGPT</option>
-                                        <option value="openrouter">OpenRouter</option>
-                                    </select>
+                                    />
                                 </label>
-                                <ProviderSettings
-                                    provider="swarm"
-                                    settings={settings}
-                                    update={update}
-                                />
-                                <ProviderSettings
-                                    provider="comfy"
-                                    settings={settings}
-                                    update={update}
-                                />
-                                <ProviderSettings
-                                    provider="nanogpt"
-                                    settings={settings}
-                                    update={update}
-                                />
-                                <ProviderSettings
-                                    provider="openrouter"
-                                    settings={settings}
-                                    update={update}
-                                />
                                 <label className="m-toggle">
                                     <input
                                         type="checkbox"
@@ -419,24 +394,11 @@ export function SettingsPanel({
                                         <strong>ComfyUI MOSS workflow (experimental)</strong>
                                         <small>
                                             Chat images run the MOSS-Image-Base DMD 8-step workflow
-                                            on your ComfyUI with its own models and settings. The
-                                            whole reply, image prompt included, is its prompt.
-                                            Presets and the active provider are not used.
+                                            on your ComfyUI using a separately generated scene
+                                            prompt. Turn off to use a ComfyUI preset.
                                         </small>
                                     </span>
                                 </label>
-                                {settings.comfyMossWorkflow &&
-                                    settings.imageProvider !== 'comfy' && (
-                                        <label className="m-field">
-                                            <span>ComfyUI URL</span>
-                                            <input
-                                                value={settings.comfyUrl}
-                                                onChange={(event) =>
-                                                    update({ comfyUrl: event.target.value })
-                                                }
-                                            />
-                                        </label>
-                                    )}
                             </SettingsSection>
                         </>
                     )}
@@ -456,42 +418,55 @@ export function SettingsPanel({
                                     />
                                     <span>
                                         <strong>Automatic images</strong>
-                                        <small>
-                                            Generate a visual when the assistant includes an image
-                                            prompt.
-                                        </small>
+                                        <small>Generate an image after each complete reply.</small>
                                     </span>
                                 </label>
                                 <label className="m-field">
-                                    <span>Protected image prompt language</span>
+                                    <span>Scene prompt provider</span>
                                     <select
-                                        value={settings.protectedImagePromptLanguage}
+                                        value={settings.imagePromptProvider}
                                         onChange={(event) =>
                                             update({
-                                                protectedImagePromptLanguage: event.target
-                                                    .value as any
+                                                imagePromptProvider: event.target.value,
+                                                imagePromptModel: ''
                                             })
                                         }
                                     >
-                                        <option value="pl">Polish</option>
-                                        <option value="en">English</option>
-                                        <option value="none">Disabled</option>
+                                        <option value="">Same as chat</option>
+                                        <option value="openrouter">OpenRouter</option>
+                                        <option value="grok-cli">Grok CLI</option>
                                     </select>
                                 </label>
                                 <label className="m-field">
-                                    <span>Context messages</span>
+                                    <span>Scene prompt model</span>
                                     <input
-                                        type="number"
-                                        min={20}
-                                        step={20}
-                                        value={settings.contextMessageCount}
+                                        list="scene-models"
+                                        placeholder="Provider default or chat model"
+                                        value={settings.imagePromptModel}
                                         onChange={(event) =>
-                                            update({
-                                                contextMessageCount: Number(event.target.value)
-                                            })
+                                            update({ imagePromptModel: event.target.value })
                                         }
                                     />
+                                    <datalist id="scene-models">
+                                        {(settings.imagePromptProvider || settings.textProvider) ===
+                                            'openrouter' &&
+                                            [
+                                                ...new Set([
+                                                    ...settings.favoriteOpenRouterModels,
+                                                    ...textModels,
+                                                    settings.openrouterModel
+                                                ])
+                                            ].map((model) => <option key={model} value={model} />)}
+                                    </datalist>
+                                    <small>
+                                        Uses the selected message and up to two preceding messages.
+                                        Enter a model ID to override the chat model.
+                                    </small>
                                 </label>
+                                <p className="m-muted">
+                                    200 active messages per chat. Compress memory manually from the
+                                    chat menu.
+                                </p>
                                 <label className="m-field">
                                     <span>Composer max height</span>
                                     <input

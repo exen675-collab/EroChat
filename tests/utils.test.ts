@@ -6,7 +6,7 @@ import {
     getAssistantVisibleText,
     normalizeBaseUrl,
     normalizeImageScheduler,
-    normalizeSwarmSampler,
+    normalizeImageSampler,
     stripImagePromptBlocks
 } from '../src/client/utils.ts';
 
@@ -17,7 +17,7 @@ describe('client utility helpers', () => {
     });
 
     it('normalizes image sampler and scheduler names', () => {
-        expect(normalizeSwarmSampler('Euler A')).toBe('euler_ancestral');
+        expect(normalizeImageSampler('Euler A')).toBe('euler_ancestral');
         expect(normalizeImageScheduler('Karras')).toBe('karras');
         expect(normalizeImageScheduler('sgm uniform')).toBe('sgm_uniform');
         expect(normalizeImageScheduler('none')).toBe('');

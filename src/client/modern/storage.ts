@@ -82,15 +82,13 @@ function normalizeCharacter(character: Partial<ModernCharacter>): ModernCharacte
             ? character.messages.map(settleInterruptedMedia)
             : [],
         memorySnapshots: Array.isArray(character.memorySnapshots) ? character.memorySnapshots : [],
-        contextMessageCount: Number(character.contextMessageCount) || 20
+        contextMessageCount: Number(character.contextMessageCount) || 200,
+        otherChats: Array.isArray(character.otherChats)
+            ? character.otherChats
+                  .filter((chat) => chat?.chatId && Array.isArray(chat.messages))
+                  .map((chat) => ({ ...chat, messages: chat.messages.map(settleInterruptedMedia) }))
+            : undefined
     };
-}
-
-function legacyProviderModel(provider: string, settings: Record<string, any>): string {
-    if (provider === 'comfy') return String(settings.comfyModel || '');
-    if (provider === 'nanogpt') return String(settings.nanogptModel || '');
-    if (provider === 'openrouter') return String(settings.openrouterImageModel || '');
-    return String(settings.swarmModel || '');
 }
 
 function normalizePresets(
@@ -102,15 +100,9 @@ function normalizePresets(
     if (!Array.isArray(value) || value.length === 0) {
         return defaults.map((preset) => {
             const isChat = preset.id === 'chat-default';
-            const provider = String(
-                isChat
-                    ? settings.imageProvider || preset.provider
-                    : generatorPrefs.provider || settings.imageProvider || preset.provider
-            ) as MediaGenerationPreset['provider'];
             return {
                 ...preset,
-                provider,
-                providerModel: legacyProviderModel(provider, settings),
+                providerModel: String(settings.comfyModel || ''),
                 width:
                     Number(
                         isChat ? settings.imgWidth : generatorPrefs.swarmWidth || settings.imgWidth
@@ -149,6 +141,11 @@ function normalizePresets(
             return {
                 ...fallback,
                 ...preset,
+                provider: 'comfy',
+                providerModel:
+                    preset.provider === 'comfy'
+                        ? preset.providerModel || ''
+                        : String(settings.comfyModel || ''),
                 id: String(preset.id || crypto.randomUUID()),
                 name: String(preset.name || 'Untitled preset'),
                 loras: Array.isArray(preset.loras) ? preset.loras : [],
@@ -184,6 +181,13 @@ function normalizeModernState(parsed: any): ModernPersistedState {
         settings: {
             ...defaults.settings,
             ...(parsed.settings || {}),
+            imageProvider: 'comfy',
+            comfyMossWorkflow:
+                parsed.settings?.imageProvider === 'comfy'
+                    ? (parsed.settings.comfyMossWorkflow ?? true)
+                    : true,
+            contextMessageCount: 200,
+            protectedImagePromptLanguage: 'none',
             favoriteOpenRouterModels: Array.isArray(parsed.settings?.favoriteOpenRouterModels)
                 ? parsed.settings.favoriteOpenRouterModels
                 : []
@@ -199,6 +203,7 @@ function normalizeModernState(parsed: any): ModernPersistedState {
         generatorPrefs: {
             ...defaults.generatorPrefs,
             ...(parsed.generatorPrefs || {}),
+            provider: 'comfy',
             promptPresets: Array.isArray(parsed.generatorPrefs?.promptPresets)
                 ? parsed.generatorPrefs.promptPresets
                 : [],
@@ -260,6 +265,12 @@ export function serializeModernState(state: ModernPersistedState): string {
         ...state,
         characters: state.characters.map((character) => ({
             ...character,
+            otherChats: character.otherChats?.map((chat) => ({
+                ...chat,
+                messages: chat.messages
+                    .filter((message) => !message.isStreaming)
+                    .map(settleInterruptedMedia)
+            })),
             messages: character.messages
                 .filter((message) => !message.isStreaming)
                 .map(settleInterruptedMedia)

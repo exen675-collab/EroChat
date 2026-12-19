@@ -351,23 +351,6 @@ function AdminCharacterGeneratorModal({
                                     }
                                 />
                             </label>
-                            <label className="m-field">
-                                <span>Context messages</span>
-                                <input
-                                    type="number"
-                                    min={1}
-                                    max={200}
-                                    step={1}
-                                    aria-label="Context messages"
-                                    value={draft.contextMessageCount}
-                                    onChange={(event) =>
-                                        updateDraft({
-                                            contextMessageCount: Number(event.target.value)
-                                        })
-                                    }
-                                />
-                                <small>Between 1 and 200 messages.</small>
-                            </label>
                         </div>
                         {error && (
                             <p className="m-inline-error" role="alert">

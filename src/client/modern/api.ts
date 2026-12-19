@@ -1,5 +1,5 @@
 import { buildChatRequestPreview, formatChatRequestPreview } from '../chat-request.js';
-import { normalizeBaseUrl, normalizeImageScheduler, normalizeSwarmSampler } from '../utils.js';
+import { normalizeBaseUrl, normalizeImageScheduler, normalizeImageSampler } from '../utils.js';
 import { buildComfyMossPrompt } from './comfy-moss.js';
 import type {
     GeneratedCharacterDraft,
@@ -250,62 +250,17 @@ function parseModels(payload: any): string[] {
     return [];
 }
 
-// A SwarmUI session belongs to one server. It is kept with that server's URL, so changing the
-// URL starts a new session, and it is discarded after a failed request.
-let swarmSession: { baseUrl: string; sessionId: string } | null = null;
-
-async function getSwarmSession(settings: ModernSettings): Promise<string> {
-    const baseUrl = normalizeBaseUrl(settings.swarmUrl);
-    const payload = await jsonRequest(`${baseUrl}/API/GetNewSession`, {
-        method: 'POST',
-        body: '{}'
-    });
-    swarmSession = { baseUrl, sessionId: payload.session_id };
-    return swarmSession.sessionId;
-}
-
-async function ensureSwarmSession(settings: ModernSettings): Promise<string> {
-    const baseUrl = normalizeBaseUrl(settings.swarmUrl);
-    if (swarmSession?.baseUrl === baseUrl) return swarmSession.sessionId;
-    return getSwarmSession(settings);
-}
-
 export async function fetchProviderModels(
     provider: string,
     settings: ModernSettings
 ): Promise<string[]> {
-    if (provider === 'openrouter') {
-        if (!settings.openrouterKey) throw new Error('Enter your OpenRouter API key first.');
-        const response = await fetch('https://openrouter.ai/api/v1/images/models', {
-            cache: 'no-store',
-            headers: { Authorization: `Bearer ${settings.openrouterKey}` }
-        });
-        const payload = await responsePayload(response);
-        return (payload?.data || [])
-            .map((model: any) => String(model?.id || ''))
-            .filter(Boolean)
-            .sort((a: string, b: string) => a.localeCompare(b));
-    }
     if (provider === 'comfy') {
         const response = await fetch(`${normalizeBaseUrl(settings.comfyUrl)}/models/checkpoints`, {
             cache: 'no-store'
         });
         return parseModels(await responsePayload(response));
     }
-    if (provider === 'nanogpt') {
-        const payload = await jsonRequest('/api/nanogpt/images/models', {
-            method: 'POST',
-            body: JSON.stringify({ baseUrl: settings.nanogptUrl, apiKey: settings.nanogptKey })
-        });
-        return parseModels(payload?.data || payload);
-    }
-
-    const sessionId = await ensureSwarmSession(settings);
-    const payload = await jsonRequest(`${normalizeBaseUrl(settings.swarmUrl)}/API/ListModels`, {
-        method: 'POST',
-        body: JSON.stringify({ session_id: sessionId, path: '', depth: 2 })
-    });
-    return parseModels(payload);
+    throw new Error('Only ComfyUI is supported.');
 }
 
 export async function persistRemoteMedia(url: string): Promise<string> {
@@ -377,57 +332,6 @@ function seedFor(options: GenerateOptions, index: number): number {
     return randomSeed();
 }
 
-async function generateSwarm(settings: ModernSettings, options: GenerateOptions) {
-    if (!options.model && !settings.swarmModel) throw new Error('Select a SwarmUI model first.');
-    const sessionId = await ensureSwarmSession(settings);
-    const body: Record<string, unknown> = {
-        session_id: sessionId,
-        images: options.batchCount || 1,
-        batchsize: String(options.batchCount || 1),
-        prompt: options.prompt,
-        negativeprompt: options.negativePrompt || 'bad quality, worst quality',
-        model: options.model || settings.swarmModel,
-        width: options.width || settings.imgWidth,
-        height: options.height || settings.imgHeight,
-        steps: options.steps || settings.steps,
-        cfgscale: options.cfgScale || settings.cfgScale,
-        sampler_name: normalizeSwarmSampler(options.sampler || settings.sampler),
-        scheduler: normalizeImageScheduler(options.scheduler || settings.scheduler),
-        seed: options.seedMode === 'random' ? -1 : Number(options.baseSeed) || 1,
-        aspectratio: 'Custom',
-        automaticvae: true
-    };
-    const loras = activeLoras(options);
-    if (loras.length) {
-        body.loras = loras.map((lora) => lora.name.trim()).join(',');
-        body.loraweights = loras.map((lora) => String(lora.weight)).join(',');
-    }
-    let payload: any;
-    try {
-        payload = await jsonRequest(
-            `${normalizeBaseUrl(settings.swarmUrl)}/API/GenerateText2Image`,
-            {
-                method: 'POST',
-                body: JSON.stringify(body)
-            }
-        );
-    } catch (error) {
-        // The session may have expired on the server, so the next request starts a new one.
-        swarmSession = null;
-        throw error;
-    }
-    const images = payload.images || payload.outputs || [];
-    const baseUrl = normalizeBaseUrl(settings.swarmUrl);
-    return images.map((item: any) => {
-        const value = typeof item === 'string' ? item : item.url || item.image;
-        return {
-            url: /^(https?:|data:)/i.test(value)
-                ? value
-                : `${baseUrl}/${String(value).replace(/^\//, '')}`
-        };
-    });
-}
-
 function comfyWorkflow(settings: ModernSettings, options: GenerateOptions, seed: number) {
     const model = options.model || settings.comfyModel;
     // Each LoRA loader takes the model and CLIP from the node before it; the sampler and prompt
@@ -473,7 +377,7 @@ function comfyWorkflow(settings: ModernSettings, options: GenerateOptions, seed:
                 seed,
                 steps: options.steps || settings.steps,
                 cfg: options.cfgScale || settings.cfgScale,
-                sampler_name: normalizeSwarmSampler(options.sampler || settings.sampler),
+                sampler_name: normalizeImageSampler(options.sampler || settings.sampler),
                 scheduler: normalizeImageScheduler(options.scheduler || settings.scheduler),
                 denoise: 1,
                 model: [source, 0],
@@ -557,92 +461,12 @@ export async function generateComfyMoss(settings: ModernSettings, text: string) 
     return [{ url: `${baseUrl}/view?${params}`, seed }];
 }
 
-async function generateNanoGpt(settings: ModernSettings, options: GenerateOptions) {
-    if (!settings.nanogptKey) throw new Error('Enter your NanoGPT API key first.');
-    const model = options.model || settings.nanogptModel;
-    if (!model) throw new Error('Select a NanoGPT image model first.');
-    const payload = await jsonRequest('/api/nanogpt/images', {
-        method: 'POST',
-        body: JSON.stringify({
-            baseUrl: settings.nanogptUrl,
-            apiKey: settings.nanogptKey,
-            payload: {
-                model,
-                prompt: options.prompt,
-                n: options.batchCount || 1,
-                size: `${options.width || settings.imgWidth}x${options.height || settings.imgHeight}`,
-                quality: settings.nanogptQuality
-            }
-        })
-    });
-    const data = payload.data || payload.images || [];
-    return data
-        .map((item: any) => ({ url: typeof item === 'string' ? item : item.url || item.b64_json }))
-        .filter((item: any) => item.url)
-        .map((item: any) => ({
-            ...item,
-            url:
-                item.url.startsWith?.('http') || item.url.startsWith?.('data:')
-                    ? item.url
-                    : `data:image/png;base64,${item.url}`
-        }));
-}
-
-async function generateOpenRouter(settings: ModernSettings, options: GenerateOptions) {
-    if (!settings.openrouterKey) throw new Error('Enter your OpenRouter API key first.');
-    const model = options.model || settings.openrouterImageModel;
-    if (!model) throw new Error('Select an OpenRouter image model first.');
-
-    const results: Array<{ url: string }> = [];
-    const batchCount = Math.max(1, Number(options.batchCount) || 1);
-    for (let index = 0; index < batchCount; index += 1) {
-        try {
-            const response = await fetch('https://openrouter.ai/api/v1/images', {
-                method: 'POST',
-                headers: {
-                    'Content-Type': 'application/json',
-                    Authorization: `Bearer ${settings.openrouterKey}`,
-                    'HTTP-Referer': window.location.href,
-                    'X-Title': 'Wink'
-                },
-                body: JSON.stringify({ model, prompt: options.prompt, n: 1 })
-            });
-            const payload = await responsePayload(response);
-            const images = Array.isArray(payload?.data) ? payload.data : [];
-            for (const image of images) {
-                const value = typeof image === 'string' ? image : image?.url || image?.b64_json;
-                if (!value) continue;
-                results.push({
-                    url:
-                        String(value).startsWith('http') || String(value).startsWith('data:')
-                            ? String(value)
-                            : `data:${image?.media_type || 'image/png'};base64,${value}`
-                });
-            }
-        } catch (error) {
-            // Keep the images already generated. Stop here rather than spend more requests on a
-            // failure that is likely to repeat, and report the error only if nothing was produced.
-            if (!results.length) throw error;
-            break;
-        }
-    }
-    if (!results.length) throw new Error('OpenRouter returned no images.');
-    return results;
-}
-
 export async function generateImages(settings: ModernSettings, options: GenerateOptions) {
-    const images = await generateWithProvider(settings, options);
+    if (settings.imageProvider !== 'comfy') throw new Error('Only ComfyUI is supported.');
+    const images = await generateComfy(settings, options);
     // An empty result is a failure. Without this check the job would be saved as completed.
     if (!images.length) throw new Error('The image provider returned no images.');
     return images;
-}
-
-function generateWithProvider(settings: ModernSettings, options: GenerateOptions) {
-    const provider = settings.imageProvider;
-    if (provider === 'comfy') return generateComfy(settings, options);
-    if (provider === 'nanogpt') return generateNanoGpt(settings, options);
-    if (provider === 'openrouter') return generateOpenRouter(settings, options);
-    return generateSwarm(settings, options);
 }
 
 const GENERATOR_ASSET_PAGE_SIZE = 100;

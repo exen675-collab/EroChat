@@ -976,7 +976,7 @@ describe('ModernApp', () => {
         expect(within(reviewDialog).getByLabelText('Greeting')).toHaveValue(
             'You found the edge of my map.'
         );
-        expect(within(reviewDialog).getByLabelText('Context messages')).toHaveValue(24);
+        expect(within(reviewDialog).queryByLabelText('Context messages')).toBeNull();
 
         const nameInput = within(reviewDialog).getByLabelText('Name *');
         await userEvent.clear(nameInput);
@@ -1473,6 +1473,7 @@ describe('ModernApp', () => {
                     settings: {
                         openrouterKey: 'sk-test',
                         openrouterModel: 'test/model',
+                        enableImageGeneration: false,
                         ...settings
                     },
                     characters: [
@@ -1492,6 +1493,104 @@ describe('ModernApp', () => {
         }
         const stream = () => document.querySelector<HTMLElement>('.m-chat__stream')!;
 
+        it('regenerates a legacy image using only the selected scene, keeping the old asset on failure', async () => {
+            seedChat(
+                [
+                    { id: '0', role: 'user', content: 'Too early' },
+                    { id: '1', role: 'assistant', content: 'A forest' },
+                    { id: '2', role: 'user', content: 'Look up' },
+                    {
+                        id: '3',
+                        role: 'assistant',
+                        content: 'A hawk<image_prompt>Old tags</image_prompt>',
+                        imageUrl: '/app/media/hawk.png'
+                    },
+                    { id: '4', role: 'user', content: 'Later event' }
+                ],
+                {},
+                { imagePromptProvider: 'grok-cli', imagePromptModel: 'scene-helper' }
+            );
+            const fallback = globalThis.fetch;
+            const jobs: any[] = [];
+            let request: any;
+            vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
+                if (String(input) === '/api/experimental/grok/chat') {
+                    request = JSON.parse(String(init?.body));
+                    return Response.json({
+                        choices: [{ message: { content: 'Hawk over trees' } }]
+                    });
+                }
+                if (String(input) === '/api/generator/jobs' && init?.method === 'POST') {
+                    jobs.push(JSON.parse(String(init.body)).jobs[0]);
+                    return Response.json({ error: 'Unavailable' }, { status: 503 });
+                }
+                return fallback(input, init);
+            });
+            await renderApp(<ModernApp user={user} />);
+            await userEvent.click(screen.getByTitle('Regenerate scene image'));
+            await waitFor(() => expect(jobs).toHaveLength(1));
+            expect(request.model).toBe('scene-helper');
+            expect(
+                JSON.parse(request.messages[1].content).scene.map((item: any) => item.content)
+            ).toEqual(['A forest', 'Look up', 'A hawk']);
+            expect(jobs[0]).toMatchObject({
+                prompt: 'Hawk over trees',
+                messageId: '3',
+                source: 'regenerate',
+                provider: 'comfy'
+            });
+            expect(await screen.findByText('Unavailable')).toBeVisible();
+            expect(within(stream()).getByAltText('Generated scene')).toHaveAttribute(
+                'src',
+                '/app/media/hawk.png'
+            );
+        });
+
+        it('creates independent chats and branches under a single profile', async () => {
+            seedChat([
+                { id: 'u', role: 'user', content: 'At dawn' },
+                { id: 'a', role: 'assistant', content: 'At noon' }
+            ]);
+            await renderApp(<ModernApp user={user} />);
+            const input = screen.getByRole('textbox', { name: 'Message' });
+            await userEvent.type(input, 'Parent draft');
+            await userEvent.click(screen.getAllByRole('button', { name: 'Branch from here' })[0]);
+            expect(screen.getByText('From chat 1 · message #1')).toBeVisible();
+            expect(within(stream()).queryByText('At noon')).toBeNull();
+            expect(input).toHaveValue('');
+            await userEvent.click(screen.getByRole('button', { name: 'New chat with Nova' }));
+            expect(within(stream()).queryByText('At dawn')).toBeNull();
+            await userEvent.click(screen.getByRole('button', { name: 'Nova · Chat 1' }));
+            expect(input).toHaveValue('Parent draft');
+            expect(within(stream()).getByText('At noon')).toBeVisible();
+            await waitFor(() => expect(savedState?.characters[0].otherChats).toHaveLength(2));
+            expect(savedState.characters).toHaveLength(1);
+        });
+        it('waits for manual compression at 200 active messages', async () => {
+            seedChat(
+                Array.from({ length: 200 }, (_, i) => ({
+                    id: String(i),
+                    role: 'user',
+                    content: 'Line ' + i
+                }))
+            );
+            const fallback = globalThis.fetch;
+            const summarize = vi.fn(() =>
+                Response.json({ choices: [{ message: { content: 'Summary' } }] })
+            );
+            vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) =>
+                String(input).includes('openrouter.ai') ? summarize() : fallback(input, init)
+            );
+            await renderApp(<ModernApp user={user} />);
+            expect(screen.getByLabelText('Conversation memory status')).toHaveTextContent(
+                '200/200'
+            );
+            expect(summarize).not.toHaveBeenCalled();
+            await userEvent.click(document.querySelector<HTMLButtonElement>('.m-memory button')!);
+            await userEvent.click(await screen.findByText('Accept'));
+            expect(screen.getByLabelText('Conversation memory status')).toHaveTextContent('0/200');
+            expect(summarize).toHaveBeenCalledTimes(1);
+        });
         it('edits a memory and forgets one to restore its messages', async () => {
             seedChat(
                 [
@@ -1995,15 +2094,33 @@ describe('ModernApp', () => {
                         { id: 'a1', role: 'assistant', content: original }
                     ],
                     {},
-                    { enableImageGeneration: true, comfyMossWorkflow }
+                    {
+                        enableImageGeneration: true,
+                        imageProvider: 'comfy',
+                        imagePromptModel: 'scene-model',
+                        comfyMossWorkflow
+                    }
                 );
                 const fallback = globalThis.fetch;
                 const prompts: string[] = [];
+                const scenes: string[] = [];
                 vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
                     const url = String(input);
                     if (url.includes('openrouter.ai')) {
                         return new Response(
-                            JSON.stringify({ choices: [{ message: { content: addition } }] })
+                            JSON.stringify({
+                                choices: [
+                                    {
+                                        message: {
+                                            content:
+                                                JSON.parse(String(init.body)).model ===
+                                                'scene-model'
+                                                    ? (scenes.push(String(init.body)), 'New scene')
+                                                    : addition
+                                        }
+                                    }
+                                ]
+                            })
                         );
                     }
                     if (url === '/api/generator/jobs' && init?.method === 'POST') {
@@ -2014,11 +2131,9 @@ describe('ModernApp', () => {
 
                 await renderApp(<ModernApp user={user} />);
                 await userEvent.click(screen.getByRole('button', { name: 'Continue' }));
-                await waitFor(() =>
-                    expect(prompts).toEqual([
-                        comfyMossWorkflow ? `${original} ${addition}` : 'Open door'
-                    ])
-                );
+                await waitFor(() => expect(prompts).toEqual(['New scene']));
+                expect(scenes[0]).toContain('It opens.');
+                expect(scenes[0]).not.toContain('image_prompt');
             }
         );
 

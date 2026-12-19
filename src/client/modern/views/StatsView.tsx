@@ -10,6 +10,7 @@ import {
 import { useEffect, useState } from 'react';
 import { fetchGeneratorAssetSummary } from '../api.js';
 import { Avatar } from '../components/character-visuals.js';
+import { allChats } from '../chats.js';
 import { buildStatsInsights } from '../stats.js';
 import type { ModernController } from '../useModernController.js';
 
@@ -26,7 +27,17 @@ export function StatsView({ controller }: { controller: ModernController }) {
             active = false;
         };
     }, []);
-    const messages = controller.data.characters.flatMap((character) => character.messages || []);
+    const characters = controller.data.characters.map((character) => ({
+        ...character,
+        messages: [
+            ...new Map(
+                allChats(character)
+                    .flatMap((chat) => chat.messages)
+                    .map((message) => [message.id, message])
+            ).values()
+        ]
+    }));
+    const messages = characters.flatMap((character) => character.messages || []);
     const userMessages = messages.filter((message) => message.role === 'user').length;
     const assistantMessages = messages.filter((message) => message.role === 'assistant').length;
     // The gallery loads generated media a page at a time, so the server supplies their total.
@@ -37,11 +48,9 @@ export function StatsView({ controller }: { controller: ModernController }) {
             .filter((url) => url && !assetUrls.has(url))
     );
     const mediaCount = savedUrls.size + (assetSummary ? assetSummary.total : assetUrls.size);
-    const activeCharacters = controller.data.characters.filter(
-        (character) => character.messages.length > 0
-    ).length;
+    const activeCharacters = characters.filter((character) => character.messages.length > 0).length;
     const insights = buildStatsInsights(controller.data.statistics);
-    const rankedCharacters = controller.data.characters
+    const rankedCharacters = characters
         .filter((character) => character.messages.length > 0)
         .slice()
         .sort((a, b) => b.messages.length - a.messages.length)

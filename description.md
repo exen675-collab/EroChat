@@ -13,7 +13,7 @@ EroChat is an authenticated AI roleplay workspace with six primary views:
 - Gallery: chat images and persisted generator assets with search, filters, sorting, lightbox actions, and character-thumbnail assignment.
 - Insights: local activity, character usage, model usage, favorites, and recent-model statistics.
 
-The client talks directly to OpenRouter, SwarmUI, and ComfyUI where appropriate. NanoGPT image calls, authenticated media persistence, account management, generator history, and admin operations go through the Express server. Administrator character generation is an exception to the normal browser-direct OpenRouter flow: the browser forwards its key transiently to an authenticated admin endpoint, which makes the generation request without storing the key.
+The client talks directly to OpenRouter and ComfyUI where appropriate. Authenticated media persistence, account management, generator history, and admin operations go through the Express server. Administrator character generation is an exception to the normal browser-direct OpenRouter flow: the browser forwards its key transiently to an authenticated admin endpoint, which makes the generation request without storing the key.
 
 ## Technology stack
 
@@ -34,14 +34,13 @@ Browser
   |-- GET / ----------------------> login.html
   |-- GET /app/ ------------------> authenticated Vite bundle
   |-- OpenRouter -----------------> chat, utility requests, and TTS
-  |-- SwarmUI / ComfyUI ----------> local image generation
+  |-- ComfyUI --------------------> local image generation
   `-- Express JSON/file APIs
         |-- authentication/admin --> SQLite users + sessions
         |-- character catalog ----> SQLite public characters
         |-- admin generation -----> OpenRouter Chat Completions
         |-- generator history ----> SQLite jobs + assets
-        |-- media ----------------> data/media/
-        `-- NanoGPT proxy --------> configured NanoGPT endpoint
+        `-- media ----------------> data/media/
 ```
 
 The server listens on port `20121` by default. `/app/` and `/app/media/` require an authenticated session. The Vite build uses `/app/` as its base URL and writes client output to `dist/client/`.
@@ -125,7 +124,7 @@ Generator jobs and generated asset metadata also remain in the database; media f
 2. `chat-request.ts` builds the OpenRouter request from the character system prompt, accepted memory snapshots, active context messages, model settings, reasoning options, and session identifier.
 3. `modern/api.ts` sends the request directly to OpenRouter using the account API key.
 4. The assistant response is added to the character conversation.
-5. If image generation is enabled and the response contains a supported image-prompt block, the selected image provider generates one image.
+5. With automatic images enabled, a separate text request describes the final scene using up to three messages. ComfyUI renders the resulting prompt using MOSS or a standard preset.
 6. Generated media is copied into authenticated server storage and attached to the assistant message and chat gallery.
 7. Usage statistics and persisted database state are updated.
 
@@ -133,9 +132,7 @@ The request-preview UI uses the same pure builder as the real request. Changes t
 
 ### Context and memory
 
-Each character can override the global context-message count. Messages marked outside the active context remain visible in the transcript but are omitted from later model requests.
-
-Memory compression sends an early block of active messages to an OpenRouter utility request. The result is held as a draft until the user accepts it. Acceptance creates a memory snapshot and associates the summarized message IDs with that snapshot. Accepted snapshots are included in future chat context.
+A chat can have 200 active messages, including both speakers. Archived messages remain accessible. Manual compression sends the oldest active messages (up to 200) to the configured text provider. The result is held as a draft until the user accepts it. Acceptance creates a memory snapshot and associates the summarized message IDs with that snapshot. Accepted snapshots are included in future chat context.
 
 ### Message and writing tools
 
@@ -148,7 +145,7 @@ The controller supports editing, deleting, branching from, and regenerating imag
 
 ## Characters
 
-Characters contain an ID, name, avatar or thumbnail, system prompt, descriptive fields, messages, memory snapshots, context limit, and an OpenRouter session ID. The selected character determines the active transcript and request context.
+Each character owns one shared profile. The selected chat uses the existing messages, memory snapshots and session fields. Inactive histories live in `otherChats`. Branches record the parent chat ID, source message ID and original message number.
 
 Character Card V2 imports accept JSON files or PNG files containing `chara` metadata. The server validates and parses the card, stores the PNG as a thumbnail when present, and returns normalized card data. The React client maps supported card fields into an EroChat character and substitutes character/user template tokens.
 
@@ -184,21 +181,9 @@ charge app credits. Originality is best-effort from the reference prompt and adm
 
 The same provider settings support automatic chat images and the standalone Create view.
 
-### SwarmUI
-
-The browser obtains a SwarmUI session, loads models, and calls `GenerateText2Image`. The request includes prompt, negative prompt, model, dimensions, steps, CFG scale, sampler, scheduler, batch size, and seed behavior.
-
 ### ComfyUI
 
 The browser loads checkpoint names, submits a text-to-image workflow to `/prompt`, polls `/history/<promptId>`, and resolves the resulting `/view` URL. ComfyUI must allow requests from the EroChat origin.
-
-### NanoGPT
-
-The browser sends the configured base URL, API key, and image payload to authenticated Express proxy routes. The server validates the target and forwards model-list and image-generation requests.
-
-### OpenRouter
-
-The browser reuses the configured OpenRouter API key, loads models from the dedicated image-model catalog, and sends prompts to the OpenRouter Images API with the separately selected image model.
 
 ### Standalone generator lifecycle
 
@@ -209,7 +194,7 @@ The browser reuses the configured OpenRouter API key, loads models from the dedi
 5. The server inserts user-scoped `generator_assets` records linked to the job.
 6. The client refreshes job and asset history for the Create and Gallery views.
 
-Allowed job statuses are `queued`, `running`, `polling`, `succeeded`, `failed`, and `interrupted`. The current generator mode is `image_generate`; providers are `swarm`, `comfy`, and `nanogpt`.
+New jobs use the `comfy` provider. Historical jobs retain their original provider metadata.
 
 ## Media storage
 
@@ -266,11 +251,6 @@ Login attempts are rate-limited in memory. Session cookies are HTTP-only, SameSi
 - `POST /api/media/import-remote`: download and persist a remote media URL.
 - `POST /api/characters/import-card`: parse a Character Card V2 JSON or PNG upload.
 - `GET /app/media/*`: serve authenticated stored media.
-
-### Provider proxy
-
-- `POST /api/nanogpt/images/models`: proxy a NanoGPT image-model request.
-- `POST /api/nanogpt/images`: proxy NanoGPT image generation.
 
 ### Generator history
 

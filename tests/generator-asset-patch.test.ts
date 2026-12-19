@@ -28,7 +28,7 @@ describe.sequential('generator asset updates', () => {
 
     it('stores no assets when any submitted asset is invalid', async () => {
         const created = await call('POST', '/api/generator/jobs', {
-            jobs: [{ mode: 'image_generate', provider: 'openrouter', prompt: 'A harbor at dusk' }]
+            jobs: [{ mode: 'image_generate', provider: 'comfy', prompt: 'A harbor at dusk' }]
         });
         expect(created.status).toBe(201);
         const jobId = (await created.json()).jobs[0].id;
@@ -48,7 +48,7 @@ describe.sequential('generator asset updates', () => {
 
     it('stores every asset when all of them are valid', async () => {
         const created = await call('POST', '/api/generator/jobs', {
-            jobs: [{ mode: 'image_generate', provider: 'openrouter', prompt: 'A forest path' }]
+            jobs: [{ mode: 'image_generate', provider: 'comfy', prompt: 'A forest path' }]
         });
         const jobId = (await created.json()).jobs[0].id;
 
@@ -67,7 +67,7 @@ describe.sequential('generator asset updates', () => {
 
     it("removes an asset from its owner's gallery only", async () => {
         const created = await call('POST', '/api/generator/jobs', {
-            jobs: [{ mode: 'image_generate', provider: 'openrouter', prompt: 'A rooftop' }]
+            jobs: [{ mode: 'image_generate', provider: 'comfy', prompt: 'A rooftop' }]
         });
         const jobId = (await created.json()).jobs[0].id;
         const patched = await call('PATCH', `/api/generator/jobs/${jobId}`, {
@@ -97,7 +97,7 @@ describe.sequential('generator asset updates', () => {
 
     it('summarizes every asset the user has, by media type', async () => {
         const created = await call('POST', '/api/generator/jobs', {
-            jobs: [{ mode: 'image_generate', provider: 'openrouter', prompt: 'A lighthouse' }]
+            jobs: [{ mode: 'image_generate', provider: 'comfy', prompt: 'A lighthouse' }]
         });
         const jobId = (await created.json()).jobs[0].id;
         await call('PATCH', `/api/generator/jobs/${jobId}`, {

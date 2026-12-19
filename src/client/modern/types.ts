@@ -1,7 +1,7 @@
 import type { BootstrapUser } from '../auth.js';
 
 export type ViewId = 'chat' | 'characters' | 'browse' | 'generator' | 'gallery' | 'stats';
-export type ImageProvider = 'swarm' | 'comfy' | 'nanogpt' | 'openrouter';
+export type ImageProvider = 'comfy';
 export type MediaType = 'image' | 'video';
 export type MediaJobSource = 'chat' | 'manual' | 'regenerate' | 'character-thumbnail';
 export type MediaJobStatus =
@@ -64,7 +64,19 @@ export interface MemorySnapshot {
     messageIds?: string[];
 }
 
-export interface ModernCharacter {
+export interface Chat {
+    chatId: string;
+    chatNumber: number;
+    parentChatId?: string;
+    forkMessageId?: string;
+    forkNumber?: number;
+    messages: ModernMessage[];
+    memorySnapshots?: MemorySnapshot[];
+    openrouterSessionId?: string | null;
+}
+
+export interface ModernCharacter extends Partial<Chat> {
+    otherChats?: Chat[];
     id: string;
     name: string;
     createdAt?: string;
@@ -128,16 +140,11 @@ export interface ModernSettings {
     openrouterReasoningEffort: string;
     openrouterTtsModel: string;
     ttsVoiceId: string;
-    swarmUrl: string;
-    swarmModel: string;
+    imagePromptModel: string;
+    imagePromptProvider: string;
     comfyUrl: string;
     comfyModel: string;
     comfyMossWorkflow: boolean;
-    nanogptUrl: string;
-    nanogptKey: string;
-    nanogptModel: string;
-    nanogptQuality: string;
-    openrouterImageModel: string;
     imageProvider: ImageProvider;
     protectedImagePromptLanguage: 'pl' | 'en' | 'none';
     enableImageGeneration: boolean;
@@ -170,20 +177,13 @@ export interface GalleryItem {
 export interface GeneratorPrefs {
     mode: string;
     provider: ImageProvider;
+    manualMoss?: boolean;
     helperProvider: string;
     prompt: string;
     negativePrompt: string;
     batchCount: number;
     aspectRatio: string;
     imageResolution: string;
-    swarmWidth: number;
-    swarmHeight: number;
-    swarmSteps: number;
-    swarmCfgScale: number;
-    swarmSampler: string;
-    swarmScheduler: string;
-    swarmSeedMode: string;
-    swarmBaseSeed: number;
     promptPresets: Array<{ name: string; prompt: string; negativePrompt?: string }>;
     presets: MediaGenerationPreset[];
     selectedPresetId: string;
